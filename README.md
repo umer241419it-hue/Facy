@@ -123,3 +123,4 @@ Jane Smith,2026-11-04,09:16:04,Present
 - **[OpenCV (cv2)](https://opencv.org/)**: Real-time computer vision and camera feed processing
 - **[face_recognition](https://github.com/ageitgey/face_recognition)**: Deep learning-based facial recognition built on `dlib`
 - **[NumPy](https://numpy.org/)**: Vector distance calculations and array operations
+
