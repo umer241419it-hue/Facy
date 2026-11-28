@@ -1,126 +1,94 @@
-# Facy - Face Recognition Attendance System
+# Facy
 
-An automated, real-time facial recognition attendance system built using **Python**, **OpenCV**, and the **`face_recognition`** library (powered by `dlib`). 
+Serverless face-recognition attendance kiosk built with React, Vite, `@vladmandic/human`, AWS SAM, Amazon Cognito, API Gateway HTTP API, AWS Lambda (Python 3.13), and Amazon DynamoDB.
 
-The system captures live video via webcam, matches faces against known profile images, labels recognised individuals with visual feedback, and logs their attendance timestamp to a daily CSV spreadsheet.
-
----
-
-## Features
-
-- **Real-Time Detection & Recognition**: Fast live webcam feed processing with frame downscaling for optimal performance.
-- **Automated CSV Logging**: Automatically creates and appends to a daily CSV file named after today's date (`YYYY-MM-DD.csv`).
-- **One-Time Mark Per Session**: Prevents duplicate attendance entries during the same running session.
-- **Visual Feedback**: Overlays the recognized student's name and status ("Present") on the live camera stream.
-- **Easy Customization**: Simple setup to register new faces and names.
+*(The repository also includes the original local OpenCV + `face_recognition` prototype in `main.py`.)*
 
 ---
 
-## Project Structure
+## Architecture
 
-```text
-Facy/
-│
-├── faces/                  # Directory containing reference photos of students/individuals
-│   └── .gitkeep
-├── main.py                 # Core application script (video capture, recognition, logging)
-├── requirements.txt        # Python package dependencies
-├── .gitignore              # Files and folders excluded from version control
-└── README.md               # Project documentation
+```mermaid
+flowchart LR
+  User["Browser (React + Vite + @vladmandic/human)"] -->|"1. Sign in (Cognito SRP)"| Cognito["Amazon Cognito User Pool"]
+  User -->|"2. JWT + 1024-float embedding"| APIGW["API Gateway HTTP API (JWT Authorizer)"]
+  APIGW --> Lambda["AWS Lambda (Python 3.13)"]
+  Lambda -->|"Query / PutItem / DeleteItem"| DDB["Amazon DynamoDB (5/5 Provisioned)"]
 ```
 
----
-
-## Prerequisites
-
-- **Python**: Version `3.8` to `3.11` recommended.
-- **Webcam**: Built-in or external USB camera.
-- **C++ Compiler & CMake** (Windows): The underlying `dlib` library compiles C++ code during installation.
-  - Make sure **CMake** is installed: `pip install cmake`
-  - Have Visual Studio C++ build tools installed, or use a pre-compiled `dlib` wheel if on Windows.
+- **Browser-side face embeddings:** `@vladmandic/human` runs in the browser using models served from `/models/` and extracts 1024-float face embeddings. No photos are uploaded or stored.
+- **Multi-tenant & role-scoped backend:** Lambda resolves `orgId` and `role` from `PK=USER#<sub>, SK=PROFILE` in DynamoDB (never from request payloads).
+- **Duplicate prevention:** Attendance writes use `ConditionExpression="attribute_not_exists(PK)"` on `PK=ORG#<orgId>, SK=ATT#<YYYY-MM-DD>#<empId>` in IST (`UTC+05:30`).
 
 ---
 
-## Installation & Setup
+## Roles
 
-### 1. Clone the Repository
+| Role | Allowed Actions |
+| :--- | :--- |
+| **`admin`** | Full access: Check In, Kiosk mode, Enrol/List/Delete employees, Today's Attendance, Reports & CSV export |
+| **`kiosk`** | Full-screen auto check-in (`POST /attendance/recognize`, `GET /me`) only |
+| **`viewer`** | Read-only access to Employees, Today's Attendance, and Reports + CSV export (`GET /employees`, `GET /attendance/today`, `GET /attendance/reports`, `GET /me`) |
+
+---
+
+## Setup
+
+### 1. Backend (`backend/`)
+
+Prerequisites: AWS CLI, AWS SAM CLI, Python 3.13.
+
 ```bash
-git clone https://github.com/umer241419it-hue/Facy.git
-cd Facy
+cd backend
+sam validate --lint
+sam build
+sam deploy --stack-name facy --region ap-south-1 --capabilities CAPABILITY_IAM --resolve-s3
 ```
 
-### 2. Create and Activate a Virtual Environment
+Create Cognito users (`admin-create-user` + `admin-set-user-password --permanent`) and seed each user's profile item in DynamoDB (`PK=USER#<sub>`, `SK=PROFILE`, `orgId`, `role`).
 
-**On Windows:**
-```powershell
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-```
-*(If using Command Prompt: `.\venv\Scripts\activate.bat`)*
+### 2. Frontend (`web/`)
 
-**On macOS / Linux:**
+Prerequisites: Node.js 22+ and npm.
+
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+cd web
+npm install
+cp .env.example .env.local
 ```
 
-### 3. Install Dependencies
+Fill in `web/.env.local` with your deployed stack outputs (`VITE_API_URL`, `VITE_USER_POOL_ID`, `VITE_CLIENT_ID`), then run:
+
 ```bash
-pip install --upgrade pip
-pip install -r requirements.txt
+npm run dev
 ```
 
-> **Note for Windows users:** If `pip install -r requirements.txt` fails on `dlib`, install CMake first via `pip install cmake` or install a pre-built wheel for your Python version.
+For production builds:
 
----
-
-## Configuration
-
-1. Place clear portrait images of the individuals into the `faces/` directory.
-   - Example: `faces/person1.jpg`, `faces/person2.jpg`, `faces/person3.jpg`.
-2. Open [`main.py`](main.py) and update:
-   - **Image Paths**:
-     ```python
-     person1_image = face_recognition.load_image_file(r"faces/person1.jpg")
-     person1_face_encoding = face_recognition.face_encodings(person1_image)[0]
-     ```
-   - **Known Face Encodings & Names**:
-     ```python
-     known_face_encodings = [person1_face_encoding, person2_face_encoding, person3_face_encoding]
-     known_face_names = ["John Doe", "Jane Smith", "Alex Johnson"]
-     ```
-
----
-
-## Running the Application
-
-Execute the script:
 ```bash
-python main.py
+npm run build
 ```
 
-- The webcam window titled **"Attendance System"** will appear.
-- Position your face in front of the camera. When recognized, your name and `Present` will be displayed on screen.
-- To exit the program, select the video window and press the **`q`** key.
+### 3. Tests
 
----
-
-## Attendance Log Format
-
-Attendance records are automatically saved in the root folder as `YYYY-MM-DD.csv` (e.g. `2026-11-04.csv`).
-
-Sample record:
-```csv
-John Doe,2026-11-04,09:15:32,Present
-Jane Smith,2026-11-04,09:16:04,Present
+```bash
+python -m unittest discover -s backend/tests -v
+cd web && npm run lint && npm run build
 ```
 
 ---
 
-## Tech Stack
+## Cost Notes
 
-- **[Python](https://www.python.org/)**: Core programming language
-- **[OpenCV (cv2)](https://opencv.org/)**: Real-time computer vision and camera feed processing
-- **[face_recognition](https://github.com/ageitgey/face_recognition)**: Deep learning-based facial recognition built on `dlib`
-- **[NumPy](https://numpy.org/)**: Vector distance calculations and array operations
+- **DynamoDB:** Provisioned at **5 RCU / 5 WCU** with no backups or point-in-time recovery (covered by the AWS Always-Free Tier of 25 RCU / 25 WCU).
+- **Lambda & API Gateway HTTP API:** Covered by AWS Free Tier for low/test traffic (1M requests/month).
+- **Cognito:** Free tier covers 10,000+ monthly active users.
+- **CloudWatch Logs:** 7-day retention on `AttendanceLogs`.
 
+---
+
+## Limitations
+
+- **Not production biometric security:** Browser-side liveness/antispoof scores are not enforced as a security boundary; the system **can be fooled by a printed photo or video replay** held up to the camera.
+- **Single-region & manual user provisioning:** Cognito self-signup is disabled (`AllowAdminCreateUserOnly: true`); an administrator must create accounts and seed DynamoDB profile items.
+- **31-day report window:** `GET /attendance/reports` enforces a maximum 31-day query range per request.

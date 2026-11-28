@@ -15,3 +15,22 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+# AWS SAM & Phase 2 local/secret files
+backend/item.json
+*seed*.json
+backend/.aws-sam/
+.env
+.env.*
+!.env.example
+!web/.env.example
+*.pem
+*.key
+*credentials*
+*secret*
+*.csv
+*.log
+logs/
+faces/
+*.npy
+*.pkl
+

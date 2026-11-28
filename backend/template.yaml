@@ -1,0 +1,93 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['http://localhost:5173']
+        AllowMethods: [GET, POST, DELETE]
+        AllowHeaders: [authorization, content-type]
+      DefaultRouteSettings: { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 }
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience: [!Ref WebClient]
+
+  AttendanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/attendance/
+      Handler: app.handler
+      Runtime: python3.13
+      MemorySize: 256
+      Timeout: 10
+      Environment:
+        Variables: { TABLE_NAME: !Ref Table }
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+      LoggingConfig: { LogGroup: !Ref AttendanceLogs }
+      Events:
+        Me:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: GET, Path: /me }
+        Today:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: GET, Path: /attendance/today }
+        Reports:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: GET, Path: /attendance/reports }
+        Recognize:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: POST, Path: /attendance/recognize }
+        CreateEmployee:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: POST, Path: /employees }
+        ListEmployees:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: GET, Path: /employees }
+        DeleteEmployee:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: DELETE, Path: '/employees/{id}' }
+
+  AttendanceLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { RetentionInDays: 7 }
+
+Outputs:
+  TableName: { Value: !Ref Table }
+  ApiUrl: { Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com' }
+  UserPoolId: { Value: !Ref UserPool }
+  ClientId: { Value: !Ref WebClient }
+

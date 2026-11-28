@@ -33,8 +33,7 @@ students = known_face_names.copy()
 face_locations = []
 face_encodings = []
 
-now = datetime.now()
-current_date = now.strftime("%Y-%m-%d")
+current_date = datetime.now().strftime("%Y-%m-%d")
 
 f = open(f"{current_date}.csv", "a+", newline="")
 lnwriter = csv.writer(f)
@@ -66,10 +65,18 @@ while True:
             lineType = 2
             cv2.putText(frame, name + " Present", bottomLeftCornerOfText, font, fontScale, fontColor, thickness, lineType)
 
+            now = datetime.now()
+            today = now.strftime("%Y-%m-%d")
+            if today != current_date:
+                f.close()
+                current_date = today
+                f = open(f"{current_date}.csv", "a+", newline="")
+                lnwriter = csv.writer(f)
+                students = known_face_names.copy()
+
             if name in students:
                 students.remove(name)
-                current_time = now.strftime("%H-%M-%S")
-                date_str = now.strftime("%Y-%m-%d")
+                date_str = today
                 time_str = now.strftime("%H:%M:%S")
                 lnwriter.writerow([name, date_str, time_str, "Present"])
 
