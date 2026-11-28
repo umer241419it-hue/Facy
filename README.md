@@ -1,6 +1,8 @@
 # Facy
 
-Serverless face-recognition attendance kiosk built with React, Vite, `@vladmandic/human`, AWS SAM, Amazon Cognito, API Gateway HTTP API, AWS Lambda (Python 3.13), and Amazon DynamoDB.
+**Live URL:** https://dh374v80fi1av.cloudfront.net
+
+Serverless face-recognition attendance kiosk built with React, Vite, `@vladmandic/human`, AWS SAM, Amazon Cognito, API Gateway HTTP API, AWS Lambda (Python 3.13), and Amazon DynamoDB, hosted on a private S3 bucket behind Amazon CloudFront (OAC, HTTPS only).
 
 *(The repository also includes the original local OpenCV + `face_recognition` prototype in `main.py`.)*
 
