@@ -1,16 +1,21 @@
-# React + Vite
+# Facy Web
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + Vite frontend for the Facy attendance kiosk and admin dashboard, powered by `@vladmandic/human` (browser-side face embeddings) and `amazon-cognito-identity-js` (Cognito SRP authentication).
 
-Currently, two official plugins are available:
+## Setup
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```bash
+npm install
+cp .env.example .env.local
+```
 
-## React Compiler
+Set `VITE_API_URL`, `VITE_USER_POOL_ID`, and `VITE_CLIENT_ID` in `web/.env.local` from your deployed AWS SAM stack outputs.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Make sure `web/public/models/` contains the `@vladmandic/human` `.json` and `.bin` model files directly (not nested in `models/models/`).
 
-## Expanding the ESLint configuration
+## Scripts
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+- `npm run dev` — start the Vite dev server at `http://localhost:5173`
+- `npm run lint` — run ESLint
+- `npm run build` — build production assets into `web/dist/`
+- `npm run preview` — preview the production build locally

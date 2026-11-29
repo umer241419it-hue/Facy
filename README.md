@@ -8,6 +8,30 @@ Serverless face-recognition attendance kiosk built with React, Vite, `@vladmandi
 
 ---
 
+## Try it in 5 minutes
+
+1. **Register a company:** Open the app, stay on the **Company admin** tab, and click **Register new company**. Enter your work email and a password (minimum 8 characters with uppercase, lowercase, number, and symbol), then click **Create admin account**.
+2. **Verify your email:** Enter the verification code sent to your email and click **Verify email**.
+3. **Sign in & note your Company ID:** Sign in on the **Company admin** tab. On first sign-in, `POST /companies` creates your company and displays your 6-digit **Company ID** in the top bar (and in the **Profile** menu).
+4. **Enrol an employee:** Open the **Enrol** tab and allow **camera permission** when the browser prompts. Enter a name and employee code, check the **face consent** box (*"Employee consents to face embedding storage (no photos saved)"*), click **Capture Sample** 3 times, then click **Save Employee** (only 1024-number face embeddings are stored—never photos).
+5. **Create a kiosk account:** Open the **Team** tab, enter a username (e.g., `frontdesk`), choose role **`kiosk`**, set a password, and click **Create Team Account**.
+6. **Check in as the kiosk:** Click the **Profile** icon (top right) → **Sign out**. Switch to the **Team account** tab, enter your **Company ID**, the kiosk **username**, and password, and click **Sign in**. Allow **camera permission**; when one steady face appears in the oval guide, Facy automatically marks attendance.
+7. **Clean up the test employee:** Sign out, sign back in on the **Company admin** tab, open **Enrol**, and click **Delete** next to the test employee to remove both their profile and stored face embeddings.
+
+---
+
+## Screenshots
+
+Screenshots live in `docs/screenshots/` (captured using fictional names, codes, and company IDs only):
+
+- `docs/screenshots/login.png` — Two-tab sign-in screen (**Company admin** / **Team account**)
+- `docs/screenshots/admin-enrol.png` — Admin **Enrol** screen with camera guide and employee list
+- `docs/screenshots/kiosk.png` — Full-screen **Facy Kiosk** auto check-in view
+- `docs/screenshots/today.png` — **Today's Attendance** view showing method and **Marked By**
+- `docs/screenshots/reports.png` — **Attendance Reports** with date-range filter and CSV export
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -35,7 +59,7 @@ flowchart LR
 
 | Role | Allowed Actions |
 | :--- | :--- |
-| **`admin`** | Company ID display, Manual Check-In (`POST /attendance/manual`), Enrol/List/Delete employees (max 20), Manage `kiosk`/`viewer` team accounts (max 5), Today's Attendance, Reports & CSV export |
+| **`admin`** | Company ID display, edit display/company name (`PATCH /me`), Manual Check-In (`POST /attendance/manual`), Enrol/List/Delete employees (max 20), Manage `kiosk`/`viewer` team accounts (max 5), Today's Attendance, Reports & CSV export |
 | **`kiosk`** | Full-screen auto face check-in (`POST /attendance/recognize`, `GET /me`) only |
 | **`viewer`** | Read-only access to Employees, Today's Attendance, and Reports + CSV export (`GET /employees`, `GET /attendance/today`, `GET /attendance/reports`, `GET /me`) |
 
@@ -56,25 +80,7 @@ sam deploy --stack-name facy --region ap-south-1 --capabilities CAPABILITY_IAM -
 
 ### 2. Frontend (`web/`)
 
-Prerequisites: Node.js 22+ and npm.
-
-```bash
-cd web
-npm install
-cp .env.example .env.local
-```
-
-Fill in `web/.env.local` with your deployed stack outputs (`VITE_API_URL`, `VITE_USER_POOL_ID`, `VITE_CLIENT_ID`), then run:
-
-```bash
-npm run dev
-```
-
-For production builds:
-
-```bash
-npm run build
-```
+Prerequisites: Node.js 22+ and npm. See [web/README.md](web/README.md) for local commands.
 
 ### 3. Tests
 
@@ -87,11 +93,17 @@ cd web && npm run lint && npm run build
 
 ## Cost Notes
 
-- **DynamoDB:** Provisioned at **5 RCU / 5 WCU** with no backups or point-in-time recovery (covered by the AWS Always-Free Tier of 25 RCU / 25 WCU).
-- **Lambda & API Gateway HTTP API:** Covered by AWS Free Tier for low/test traffic (1M requests/month).
-- **Cognito:** Free tier covers 10,000+ monthly active users.
-- **S3 & CloudFront:** Private S3 bucket (`WebBucket`) + standard pay-as-you-go CloudFront distribution (`WebDistribution`) using `cloudfront.net` (covered by AWS Free Tier: 5 GB S3, 1 TB CloudFront data transfer out/month).
-- **CloudWatch Logs:** 7-day retention on `AttendanceLogs` and `CompanyLogs`.
+AWS free-tier allowances depend on account age and plan type (accounts created from July 2025 onward use AWS's 6-month / credit-based [AWS Free Tier](https://aws.amazon.com/free/) model, while older accounts use the 12-month + Always Free model). Even at low traffic, hosting is **not** guaranteed to cost \$0—usage beyond free allowances or after time-limited tiers expire is billed at standard rates:
+
+| Service | Free Allowance | Allowance Type | Official Pricing |
+| :--- | :--- | :--- | :--- |
+| **AWS Lambda** | 1M requests + 400,000 GB-seconds/month | Ongoing (Always Free) | [Lambda Pricing](https://aws.amazon.com/lambda/pricing/) |
+| **Amazon DynamoDB** | 25 GB storage + 25 RCU / 25 WCU (`Table` uses 5/5 provisioned, no backups/PITR) | Ongoing (Always Free) | [DynamoDB Pricing](https://aws.amazon.com/dynamodb/pricing/) |
+| **Amazon CloudFront** | 1 TB data transfer out + 10M HTTP/HTTPS requests/month | Ongoing (Always Free) | [CloudFront Pricing](https://aws.amazon.com/cloudfront/pricing/) |
+| **Amazon CloudWatch** | 5 GB log ingestion + 5 GB archive storage (`AttendanceLogs` & `CompanyLogs` use 7-day retention) | Ongoing (Always Free) | [CloudWatch Pricing](https://aws.amazon.com/cloudwatch/pricing/) |
+| **Amazon Cognito** | Free tier MAUs (10,000 MAUs on Essentials/Lite; 50,000 on legacy) | Ongoing (tier-dependent) | [Cognito Pricing](https://aws.amazon.com/cognito/pricing/) |
+| **Amazon S3** | 5 GB Standard storage + 20,000 GET / 2,000 PUT requests/month | Expires after 12 months (or Free Plan) | [S3 Pricing](https://aws.amazon.com/s3/pricing/) |
+| **API Gateway (HTTP API)** | 1M HTTP API calls/month | Expires after 12 months (or Free Plan) | [API Gateway Pricing](https://aws.amazon.com/api-gateway/pricing/) |
 
 ---
 
