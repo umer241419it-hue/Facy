@@ -22,13 +22,20 @@ Serverless face-recognition attendance kiosk built with React, Vite, `@vladmandi
 
 ## Screenshots
 
-Screenshots live in `docs/screenshots/` (captured using fictional names, codes, and company IDs only):
+![Two-tab sign-in screen](docs/screenshots/login.png)
+*Two-tab sign-in screen for Company Admin and Team Account login, with self-registration and password reset.*
 
-- `docs/screenshots/login.png` — Two-tab sign-in screen (**Company admin** / **Team account**)
-- `docs/screenshots/admin-enrol.png` — Admin **Enrol** screen with camera guide and employee list
-- `docs/screenshots/kiosk.png` — Full-screen **Facy Kiosk** auto check-in view
-- `docs/screenshots/today.png` — **Today's Attendance** view showing method and **Marked By**
-- `docs/screenshots/reports.png` — **Attendance Reports** with date-range filter and CSV export
+![Admin Enrol screen](docs/screenshots/admin-enrol.png)
+*Admin Enrol screen with the browser camera guide, consent toggle, and enrolled employee list.*
+
+![Full-screen Facy Kiosk](docs/screenshots/kiosk.png)
+*Full-screen Facy Kiosk view for automatic face check-in.*
+
+![Today's Attendance table](docs/screenshots/today.png)
+*Today's Attendance (IST) showing check-in method, who marked attendance, and time.*
+
+![Attendance Reports and CSV export](docs/screenshots/reports.png)
+*Attendance Reports with 31-day date range filtering, employee filter, and CSV export.*
 
 ---
 

@@ -83,7 +83,7 @@ export default function EnrolScreen({
   return (
     <div className={isAdmin ? 'split-grid' : 'page-stack'}>
       {isAdmin && (
-        <section className="panel">
+        <section className="panel panel-enrol">
           <div className="panel-header">
             <h1>Enrol Employee</h1>
           </div>
