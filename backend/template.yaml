@@ -54,7 +54,7 @@ Resources:
         AllowOrigins:
           - 'http://localhost:5173'
           - !Sub 'https://${WebDistribution.DomainName}'
-        AllowMethods: [GET, POST, DELETE]
+        AllowMethods: [GET, POST, PATCH, DELETE]
         AllowHeaders: [authorization, content-type]
       DefaultRouteSettings: { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 }
       Auth:
@@ -136,6 +136,9 @@ Resources:
         CreateCompany:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Method: POST, Path: /companies }
+        PatchMe:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: PATCH, Path: /me }
         ListAccounts:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Method: GET, Path: /accounts }

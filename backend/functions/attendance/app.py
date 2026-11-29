@@ -64,14 +64,39 @@ def query_all(pk, sk_condition):
     return items
 
 
-def handle_me(org_id, role):
-    return reply(200, {"orgId": org_id, "role": role})
+def handle_me(org_id, role, member):
+    meta = table.get_item(Key={"PK": f"ORG#{org_id}", "SK": "META"}).get("Item") or {}
+    return reply(
+        200,
+        {
+            "orgId": org_id,
+            "role": role,
+            "displayName": member.get("displayName", ""),
+            "companyName": meta.get("companyName", ""),
+        },
+    )
+
+
+def enrich_marked_by(items):
+    cache = {}
+    for item in items:
+        if item.get("markedByName"):
+            continue
+        marker_sub = item.get("markedBy")
+        if marker_sub:
+            if marker_sub not in cache:
+                prof = table.get_item(Key={"PK": f"USER#{marker_sub}", "SK": "PROFILE"}).get("Item") or {}
+                cache[marker_sub] = prof.get("displayName") or prof.get("username") or "Admin"
+            item["markedByName"] = cache[marker_sub]
+        else:
+            item["markedByName"] = "Admin" if item.get("method") == "manual" else "Kiosk"
+    return items
 
 
 def handle_today(org_id):
     today = datetime.now(IST).date().isoformat()
     items = query_all(f"ORG#{org_id}", Key("SK").begins_with(f"ATT#{today}#"))
-    return reply(200, items)
+    return reply(200, enrich_marked_by(items))
 
 
 def handle_reports(org_id, event):
@@ -98,7 +123,7 @@ def handle_reports(org_id, event):
     if employee_id:
         items = [item for item in items if item.get("empId") == employee_id]
 
-    return reply(200, items)
+    return reply(200, enrich_marked_by(items))
 
 
 def handle_create_employee(org_id, event):
@@ -182,7 +207,7 @@ def handle_delete_employee(org_id, event):
     return reply(200, {"deleted": emp_id})
 
 
-def handle_recognize(org_id, event):
+def handle_recognize(org_id, member, event):
     body = parse_json(event)
     if body is None:
         return reply(400, {"error": "Invalid JSON body"})
@@ -212,6 +237,7 @@ def handle_recognize(org_id, event):
     now = datetime.now(IST)
     today = now.date().isoformat()
     time_str = now.strftime("%H:%M:%S")
+    marked_by_name = member.get("username") or "Kiosk"
 
     try:
         table.put_item(
@@ -223,6 +249,8 @@ def handle_recognize(org_id, event):
                 "employeeCode": match["employeeCode"],
                 "date": today,
                 "time": time_str,
+                "method": "face",
+                "markedByName": marked_by_name,
                 "score": Decimal(str(round(match["score"], 4))),
             },
             ConditionExpression="attribute_not_exists(PK)",
@@ -259,7 +287,7 @@ def handle_recognize(org_id, event):
     )
 
 
-def handle_manual_attendance(org_id, sub, event):
+def handle_manual_attendance(org_id, sub, member, event):
     body = parse_json(event)
     if body is None:
         return reply(400, {"error": "Invalid JSON body"})
@@ -276,6 +304,13 @@ def handle_manual_attendance(org_id, sub, event):
     now = datetime.now(IST)
     today = now.date().isoformat()
     time_str = now.strftime("%H:%M:%S")
+    claims = (event.get("requestContext") or {}).get("authorizer", {}).get("jwt", {}).get("claims", {})
+    marked_by_name = (
+        member.get("displayName")
+        or claims.get("email")
+        or member.get("username")
+        or sub
+    )
 
     try:
         table.put_item(
@@ -289,6 +324,7 @@ def handle_manual_attendance(org_id, sub, event):
                 "time": time_str,
                 "method": "manual",
                 "markedBy": sub,
+                "markedByName": marked_by_name,
             },
             ConditionExpression="attribute_not_exists(PK)",
         )
@@ -339,15 +375,15 @@ def handler(event, context):
     sub = event["requestContext"]["authorizer"]["jwt"]["claims"]["sub"]
 
     if route == "GET /me":
-        return handle_me(org_id, role)
+        return handle_me(org_id, role, member)
     if route == "GET /attendance/today":
         return handle_today(org_id)
     if route == "GET /attendance/reports":
         return handle_reports(org_id, event)
     if route == "POST /attendance/recognize":
-        return handle_recognize(org_id, event)
+        return handle_recognize(org_id, member, event)
     if route == "POST /attendance/manual":
-        return handle_manual_attendance(org_id, sub, event)
+        return handle_manual_attendance(org_id, sub, member, event)
     if route == "POST /employees":
         return handle_create_employee(org_id, event)
     if route == "GET /employees":

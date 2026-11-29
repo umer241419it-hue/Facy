@@ -98,6 +98,15 @@ class FakeTableAndClient:
         self.events.append(("ddb_delete", Key["PK"], Key["SK"]))
         self.items.pop((Key["PK"], Key["SK"]), None)
 
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues):
+        key = (Key["PK"], Key["SK"])
+        item = dict(self.items.get(key) or {"PK": Key["PK"], "SK": Key["SK"]})
+        if ":d" in ExpressionAttributeValues:
+            item["displayName"] = ExpressionAttributeValues[":d"]
+        if ":c" in ExpressionAttributeValues:
+            item["companyName"] = ExpressionAttributeValues[":c"]
+        self.items[key] = item
+
     def query(self, KeyConditionExpression, ExclusiveStartKey=None):
         left, right = KeyConditionExpression._values
         pk_val = left._values[1]
@@ -268,6 +277,36 @@ class PreSignUpAndCompanyTests(unittest.TestCase):
         self.assertEqual(del_res["statusCode"], 200)
         self.assertEqual(self.ddb.events[0][0], "ddb_delete")
         self.assertEqual(self.ddb.events[-1], ("cognito_delete", "desk0@101.facy.invalid"))
+
+    def test_patch_me_admin_only_and_company_scoped(self):
+        self.ddb.put_item(Item={"PK": "USER#sub-a1", "SK": "PROFILE", "orgId": "101", "role": "admin"})
+        self.ddb.put_item(Item={"PK": "USER#sub-a2", "SK": "PROFILE", "orgId": "102", "role": "admin"})
+        self.ddb.put_item(Item={"PK": "USER#sub-k1", "SK": "PROFILE", "orgId": "101", "role": "kiosk"})
+        self.ddb.put_item(Item={"PK": "USER#sub-v1", "SK": "PROFILE", "orgId": "101", "role": "viewer"})
+
+        # Team accounts cannot PATCH /me
+        for sub in ("sub-k1", "sub-v1"):
+            r = company_app.handler(
+                make_event("PATCH /me", sub, {"displayName": "Hacker", "companyName": "X"}),
+                None,
+            )
+            self.assertEqual(r["statusCode"], 403)
+
+        # Admin updates own displayName and companyName (orgId in body ignored)
+        ok = company_app.handler(
+            make_event(
+                "PATCH /me",
+                "sub-a1",
+                {"displayName": "Umer", "companyName": "Facy Labs", "orgId": "102"},
+            ),
+            None,
+        )
+        self.assertEqual(ok["statusCode"], 200)
+        body = json.loads(ok["body"])
+        self.assertEqual(body["orgId"], "101")
+        self.assertEqual(body["displayName"], "Umer")
+        self.assertEqual(body["companyName"], "Facy Labs")
+        self.assertNotIn(("ORG#102", "META"), self.ddb.items)
 
 
 if __name__ == "__main__":
