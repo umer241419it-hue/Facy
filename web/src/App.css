@@ -227,6 +227,16 @@
   border-right: 1px solid var(--border);
   box-shadow: var(--shadow-md);
   display: flex;
+}
+
+.shell-nav-drawer {
+  width: 70vw;
+  height: 100dvh;
+  min-height: 100svh;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  display: flex;
   flex-direction: column;
   padding: var(--space-4);
   gap: var(--space-4);
@@ -259,9 +269,38 @@
   width: 100%;
 }
 
+@keyframes slideInLeft {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.drawer-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+
 .nav-link-mobile {
   appearance: none;
   width: 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
   text-align: left;
   border: 1px solid transparent;
   background: transparent;
@@ -726,7 +765,7 @@
   border: 1px solid var(--border-subtle);
 }
 
-.profile-meta > div {
+.profile-meta>div {
   display: flex;
   justify-content: space-between;
   gap: var(--space-3);
@@ -771,6 +810,7 @@
 
 /* Tablet & Desktop breakpoints (768, 1024, 1440, 1920) */
 @media (min-width: 640px) {
+
   .field-row,
   .actions {
     grid-template-columns: 1fr 1fr;
@@ -778,6 +818,7 @@
 }
 
 @media (min-width: 768px) {
+
   .shell-header-inner,
   .shell-main {
     padding-left: var(--space-6);
