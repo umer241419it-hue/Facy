@@ -654,24 +654,39 @@
 }
 
 .kiosk-fullscreen {
-  min-height: 100svh;
+  height: 100svh;
+  height: 100dvh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--bg);
 }
 
+.kiosk-fullscreen .app-shell {
+  min-height: 0;
+  height: 100%;
+}
+
+.kiosk-fullscreen .shell-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
 .kiosk-fullscreen-body {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-4);
-  padding: var(--space-4);
+  gap: var(--space-3);
 }
 
 .kiosk-fullscreen-body .preview-frame {
-  max-width: 760px;
+  max-width: min(720px, calc((100dvh - 150px) * 4 / 3));
+  max-height: calc(100dvh - 150px);
 }
 
 /* Responsive Data Table (mobile stacked cards -> desktop table) */
