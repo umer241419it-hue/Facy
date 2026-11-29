@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Human from '@vladmandic/human'
 import { apiRequest } from './api'
-import { getExistingSession, signInSrp, signOutUser } from './auth'
+import {
+  buildTeamUsername,
+  confirmAdminPassword,
+  confirmAdminSignUp,
+  forgotAdminPassword,
+  getExistingSession,
+  resendAdminCode,
+  signInSrp,
+  signOutUser,
+  signUpAdmin,
+} from './auth'
 import { downloadAttendanceCsv } from './csv'
 import './App.css'
 
@@ -54,24 +64,41 @@ export default function App() {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
   const [authChecking, setAuthChecking] = useState(true)
+
+  // Auth UI state
+  const [loginTab, setLoginTab] = useState('admin') // 'admin' | 'team'
+  const [authView, setAuthView] = useState('login') // 'login' | 'register' | 'confirm' | 'forgot' | 'forgotConfirm'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [companyIdInput, setCompanyIdInput] = useState('')
+  const [teamUsernameInput, setTeamUsernameInput] = useState('')
+  const [verifyCode, setVerifyCode] = useState('')
   const [signingIn, setSigningIn] = useState(false)
   const [authError, setAuthError] = useState('')
+  const [authInfo, setAuthInfo] = useState('')
 
-  const [tab, setTab] = useState('checkin')
+  const [tab, setTab] = useState('manual')
   const [cameraReady, setCameraReady] = useState(false)
   const [cameraBlocked, setCameraBlocked] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState({ tone: 'info', text: 'Loading camera...' })
+  const [status, setStatus] = useState({ tone: 'info', text: 'Ready.' })
 
-  // Enrol state
+  // Enrol & employees state
   const [empName, setEmpName] = useState('')
   const [empCode, setEmpCode] = useState('')
   const [consent, setConsent] = useState(false)
   const [samples, setSamples] = useState([])
   const [employees, setEmployees] = useState([])
   const [loadingEmployees, setLoadingEmployees] = useState(false)
+
+  // Team accounts state (admin)
+  const [accounts, setAccounts] = useState([])
+  const [loadingAccounts, setLoadingAccounts] = useState(false)
+  const [newAcctUsername, setNewAcctUsername] = useState('')
+  const [newAcctRole, setNewAcctRole] = useState('kiosk')
+  const [newAcctPassword, setNewAcctPassword] = useState('')
+  const [resetTarget, setResetTarget] = useState('')
+  const [resetPasswordVal, setResetPasswordVal] = useState('')
 
   // Today's attendance & reports state
   const [attendance, setAttendance] = useState([])
@@ -83,7 +110,17 @@ export default function App() {
   const [loadingReports, setLoadingReports] = useState(false)
 
   const loadRoleAndInitialData = useCallback(async (activeSession) => {
-    const me = await apiRequest('/me', activeSession.token)
+    let me
+    try {
+      me = await apiRequest('/me', activeSession.token)
+    } catch (err) {
+      if (err.message === 'No company for this user') {
+        me = await apiRequest('/companies', activeSession.token, { method: 'POST' })
+      } else {
+        throw err
+      }
+    }
+
     setProfile(me)
     if (me.role === 'kiosk') {
       setTab('kiosk')
@@ -96,7 +133,9 @@ export default function App() {
       setAttendance(Array.isArray(att) ? att : [])
       setEmployees(Array.isArray(emps) ? emps : [])
     } else {
-      setTab('checkin')
+      setTab('manual')
+      const emps = await apiRequest('/employees', activeSession.token)
+      setEmployees(Array.isArray(emps) ? emps : [])
     }
   }, [])
 
@@ -118,7 +157,8 @@ export default function App() {
 
   const needsCamera =
     Boolean(session && profile) &&
-    (tab === 'checkin' || tab === 'enrol' || tab === 'kiosk')
+    ((profile.role === 'admin' && tab === 'enrol') ||
+      (profile.role === 'kiosk' && tab === 'kiosk'))
 
   useEffect(() => {
     if (!needsCamera) {
@@ -172,9 +212,9 @@ export default function App() {
     }
   }, [needsCamera, tab])
 
-  // Full-screen kiosk auto check-in loop
+  // Full-screen kiosk auto check-in loop (kiosk role only)
   useEffect(() => {
-    if (!session || tab !== 'kiosk' || !cameraReady) {
+    if (!session || profile?.role !== 'kiosk' || tab !== 'kiosk' || !cameraReady) {
       return undefined
     }
 
@@ -216,7 +256,6 @@ export default function App() {
           setStatus({ tone: 'warn', text: 'Show only one face.' })
         } else if (face[0].embedding) {
           if (kioskState.current.checkedInThisPresence) {
-            // Wait until this face leaves the frame before sending another request
             timerId = window.setTimeout(tick, 350)
             return
           }
@@ -281,7 +320,7 @@ export default function App() {
       if (timerId !== null) window.clearTimeout(timerId)
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [session, tab, cameraReady])
+  }, [session, profile, tab, cameraReady])
 
   const fetchEmployees = useCallback(
     async (token = session?.token) => {
@@ -294,6 +333,22 @@ export default function App() {
         setStatus({ tone: 'error', text: err.message })
       } finally {
         setLoadingEmployees(false)
+      }
+    },
+    [session],
+  )
+
+  const fetchAccounts = useCallback(
+    async (token = session?.token) => {
+      if (!token) return
+      setLoadingAccounts(true)
+      try {
+        const list = await apiRequest('/accounts', token)
+        setAccounts(Array.isArray(list) ? list : [])
+      } catch (err) {
+        setStatus({ tone: 'error', text: err.message })
+      } finally {
+        setLoadingAccounts(false)
       }
     },
     [session],
@@ -340,19 +395,25 @@ export default function App() {
   function switchTab(nextTab) {
     setTab(nextTab)
     setCameraBlocked(false)
-    if (nextTab === 'checkin' || nextTab === 'enrol' || nextTab === 'kiosk') {
+    if (nextTab === 'enrol' || nextTab === 'kiosk') {
       setStatus({ tone: 'info', text: 'Loading camera...' })
+    } else {
+      setStatus({ tone: 'info', text: 'Ready.' })
     }
-    if (nextTab === 'enrol' || nextTab === 'reports') fetchEmployees()
+    if (nextTab === 'manual' || nextTab === 'enrol' || nextTab === 'reports') fetchEmployees()
+    if (nextTab === 'accounts') fetchAccounts()
     if (nextTab === 'today') fetchAttendance()
   }
 
   async function handleSignIn(e) {
     e.preventDefault()
     setAuthError('')
+    setAuthInfo('')
     setSigningIn(true)
     try {
-      const nextSession = await signInSrp(email, password)
+      const cognitoUsername =
+        loginTab === 'team' ? buildTeamUsername(companyIdInput, teamUsernameInput) : email
+      const nextSession = await signInSrp(cognitoUsername, password)
       setPassword('')
       setSession(nextSession)
       await loadRoleAndInitialData(nextSession)
@@ -366,11 +427,95 @@ export default function App() {
     }
   }
 
+  async function handleRegister(e) {
+    e.preventDefault()
+    setAuthError('')
+    setAuthInfo('')
+    setSigningIn(true)
+    try {
+      const res = await signUpAdmin(email, password)
+      if (res.userConfirmed) {
+        setAuthInfo('Account confirmed. Sign in to create your company.')
+        setAuthView('login')
+      } else {
+        setAuthInfo('Verification code sent to your email.')
+        setAuthView('confirm')
+      }
+    } catch (err) {
+      setAuthError(err.message)
+    } finally {
+      setSigningIn(false)
+    }
+  }
+
+  async function handleConfirmSignUp(e) {
+    e.preventDefault()
+    setAuthError('')
+    setAuthInfo('')
+    setSigningIn(true)
+    try {
+      await confirmAdminSignUp(email, verifyCode)
+      setVerifyCode('')
+      setAuthInfo('Email verified! Sign in below to create your company.')
+      setAuthView('login')
+    } catch (err) {
+      setAuthError(err.message)
+    } finally {
+      setSigningIn(false)
+    }
+  }
+
+  async function handleResendCode() {
+    setAuthError('')
+    setAuthInfo('')
+    try {
+      await resendAdminCode(email)
+      setAuthInfo('Verification code resent.')
+    } catch (err) {
+      setAuthError(err.message)
+    }
+  }
+
+  async function handleForgotStart(e) {
+    e.preventDefault()
+    setAuthError('')
+    setAuthInfo('')
+    setSigningIn(true)
+    try {
+      await forgotAdminPassword(email)
+      setAuthInfo('Reset code sent to your email.')
+      setAuthView('forgotConfirm')
+    } catch (err) {
+      setAuthError(err.message)
+    } finally {
+      setSigningIn(false)
+    }
+  }
+
+  async function handleForgotConfirm(e) {
+    e.preventDefault()
+    setAuthError('')
+    setAuthInfo('')
+    setSigningIn(true)
+    try {
+      await confirmAdminPassword(email, verifyCode, password)
+      setVerifyCode('')
+      setPassword('')
+      setAuthInfo('Password updated. Sign in below.')
+      setAuthView('login')
+    } catch (err) {
+      setAuthError(err.message)
+    } finally {
+      setSigningIn(false)
+    }
+  }
+
   function handleSignOut() {
     signOutUser()
     setSession(null)
     setProfile(null)
     setEmployees([])
+    setAccounts([])
     setAttendance([])
     setReportRows([])
     setSamples([])
@@ -381,9 +526,7 @@ export default function App() {
     setBusy(true)
     setStatus({
       tone: 'info',
-      text: modelsLoaded.current
-        ? 'Scanning...'
-        : 'Loading models (first scan is slow)...',
+      text: modelsLoaded.current ? 'Scanning...' : 'Loading models (first scan is slow)...',
     })
     const { face } = await human.detect(video.current)
     modelsLoaded.current = true
@@ -403,32 +546,25 @@ export default function App() {
     return Array.from(face[0].embedding)
   }
 
-  async function handleCheckIn() {
+  async function handleManualMark(employeeId) {
+    if (busy) return
+    setBusy(true)
+    setStatus({ tone: 'info', text: 'Marking attendance...' })
     try {
-      const embedding = await captureEmbedding()
-      if (!embedding) return
-
-      setStatus({ tone: 'info', text: 'Checking attendance...' })
-      const res = await apiRequest('/attendance/recognize', session.token, {
+      const res = await apiRequest('/attendance/manual', session.token, {
         method: 'POST',
-        body: JSON.stringify({ embedding }),
+        body: JSON.stringify({ employeeId }),
       })
-
-      if (res.status === 'marked') {
+      if (res.status === 'already_marked') {
+        setStatus({ tone: 'warn', text: `${res.name} (${res.employeeCode}): already marked today` })
+      } else {
         setStatus({
           tone: 'success',
-          text: `Marked: ${res.name} (${res.employeeCode}) at ${res.time}`,
+          text: `Marked manually: ${res.name} (${res.employeeCode}) at ${res.time}`,
         })
-      } else if (res.status === 'already_marked') {
-        setStatus({
-          tone: 'warn',
-          text: `${res.name} (${res.employeeCode}): already marked today`,
-        })
-      } else {
-        setStatus({ tone: 'warn', text: 'Face not recognized.' })
       }
     } catch (err) {
-      setStatus({ tone: 'error', text: err?.message || 'Check-in failed.' })
+      setStatus({ tone: 'error', text: err?.message || 'Failed to mark attendance.' })
     } finally {
       setBusy(false)
     }
@@ -468,10 +604,7 @@ export default function App() {
       setEmpCode('')
       setConsent(false)
       setSamples([])
-      setStatus({
-        tone: 'success',
-        text: `Enrolled ${created.name} (${created.employeeCode}).`,
-      })
+      setStatus({ tone: 'success', text: `Enrolled ${created.name} (${created.employeeCode}).` })
       await fetchEmployees()
     } catch (err) {
       setStatus({ tone: 'error', text: err?.message || 'Failed to enrol employee.' })
@@ -484,13 +617,72 @@ export default function App() {
     if (busy) return
     setBusy(true)
     try {
-      await apiRequest(`/employees/${encodeURIComponent(id)}`, session.token, {
-        method: 'DELETE',
-      })
+      await apiRequest(`/employees/${encodeURIComponent(id)}`, session.token, { method: 'DELETE' })
       setStatus({ tone: 'success', text: 'Employee deleted.' })
       await fetchEmployees()
     } catch (err) {
       setStatus({ tone: 'error', text: err?.message || 'Failed to delete employee.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleCreateAccount(e) {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setStatus({ tone: 'info', text: 'Creating team account...' })
+    try {
+      const created = await apiRequest('/accounts', session.token, {
+        method: 'POST',
+        body: JSON.stringify({
+          username: newAcctUsername.trim().toLowerCase(),
+          role: newAcctRole,
+          password: newAcctPassword,
+        }),
+      })
+      setNewAcctUsername('')
+      setNewAcctPassword('')
+      setStatus({ tone: 'success', text: `Created ${created.role} account "${created.username}".` })
+      await fetchAccounts()
+    } catch (err) {
+      setStatus({ tone: 'error', text: err?.message || 'Failed to create account.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleResetAccountPassword(e) {
+    e.preventDefault()
+    if (busy || !resetTarget) return
+    setBusy(true)
+    setStatus({ tone: 'info', text: `Resetting password for ${resetTarget}...` })
+    try {
+      await apiRequest(`/accounts/${encodeURIComponent(resetTarget)}/reset-password`, session.token, {
+        method: 'POST',
+        body: JSON.stringify({ password: resetPasswordVal }),
+      })
+      setResetTarget('')
+      setResetPasswordVal('')
+      setStatus({ tone: 'success', text: 'Password updated.' })
+    } catch (err) {
+      setStatus({ tone: 'error', text: err?.message || 'Failed to reset password.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDeleteAccount(username) {
+    if (busy) return
+    setBusy(true)
+    try {
+      await apiRequest(`/accounts/${encodeURIComponent(username)}`, session.token, {
+        method: 'DELETE',
+      })
+      setStatus({ tone: 'success', text: `Deleted account "${username}".` })
+      await fetchAccounts()
+    } catch (err) {
+      setStatus({ tone: 'error', text: err?.message || 'Failed to delete account.' })
     } finally {
       setBusy(false)
     }
@@ -510,63 +702,263 @@ export default function App() {
         <header className="kiosk-header">
           <div className="kiosk-brand">
             <h1 className="kiosk-title">Facy</h1>
-            <p className="kiosk-subtitle">Sign in with Cognito</p>
+            <p className="kiosk-subtitle">Sign in to your company</p>
           </div>
         </header>
-        <form className="form-stack" onSubmit={handleSignIn}>
-          <label className="field">
-            <span>Email</span>
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>Password</span>
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </label>
-          {authError && <p className="status-banner is-error">{authError}</p>}
-          <button type="submit" className="btn btn-primary" disabled={signingIn}>
-            {signingIn ? 'Signing in...' : 'Sign in'}
-          </button>
-        </form>
+
+        {authView === 'login' && (
+          <>
+            <div className="tabs" role="tablist">
+              <button
+                type="button"
+                className={`tab ${loginTab === 'admin' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setLoginTab('admin')
+                  setAuthError('')
+                }}
+              >
+                Company admin
+              </button>
+              <button
+                type="button"
+                className={`tab ${loginTab === 'team' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setLoginTab('team')
+                  setAuthError('')
+                }}
+              >
+                Team account
+              </button>
+            </div>
+
+            <form className="form-stack" onSubmit={handleSignIn}>
+              {loginTab === 'admin' ? (
+                <label className="field">
+                  <span>Email</span>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </label>
+              ) : (
+                <div className="field-row">
+                  <label className="field">
+                    <span>Company ID</span>
+                    <input
+                      type="text"
+                      required
+                      value={companyIdInput}
+                      onChange={(e) => setCompanyIdInput(e.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Username</span>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={teamUsernameInput}
+                      onChange={(e) => setTeamUsernameInput(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              <label className="field">
+                <span>Password</span>
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+
+              {authInfo && <p className="status-banner is-success">{authInfo}</p>}
+              {authError && <p className="status-banner is-error">{authError}</p>}
+
+              <button type="submit" className="btn btn-primary" disabled={signingIn}>
+                {signingIn ? 'Signing in...' : 'Sign in'}
+              </button>
+            </form>
+
+            {loginTab === 'admin' && (
+              <div className="auth-links">
+                <button
+                  type="button"
+                  className="btn-link"
+                  onClick={() => {
+                    setAuthError('')
+                    setAuthInfo('')
+                    setAuthView('register')
+                  }}
+                >
+                  Register new company
+                </button>
+                <button
+                  type="button"
+                  className="btn-link"
+                  onClick={() => {
+                    setAuthError('')
+                    setAuthInfo('')
+                    setAuthView('forgot')
+                  }}
+                >
+                  Forgot password?
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {authView === 'register' && (
+          <form className="form-stack" onSubmit={handleRegister}>
+            <h2>Register Company Admin</h2>
+            <label className="field">
+              <span>Work Email</span>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Password (min 8 chars, upper, lower, number, symbol)</span>
+              <input
+                type="password"
+                required
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+            {authError && <p className="status-banner is-error">{authError}</p>}
+            <button type="submit" className="btn btn-primary" disabled={signingIn}>
+              {signingIn ? 'Registering...' : 'Create admin account'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => setAuthView('login')}
+            >
+              Back to sign in
+            </button>
+          </form>
+        )}
+
+        {authView === 'confirm' && (
+          <form className="form-stack" onSubmit={handleConfirmSignUp}>
+            <h2>Verify Email</h2>
+            <label className="field">
+              <span>Verification Code</span>
+              <input
+                type="text"
+                required
+                value={verifyCode}
+                onChange={(e) => setVerifyCode(e.target.value)}
+              />
+            </label>
+            {authInfo && <p className="status-banner is-success">{authInfo}</p>}
+            {authError && <p className="status-banner is-error">{authError}</p>}
+            <button type="submit" className="btn btn-primary" disabled={signingIn}>
+              {signingIn ? 'Verifying...' : 'Verify email'}
+            </button>
+            <button type="button" className="btn btn-small" onClick={handleResendCode}>
+              Resend code
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => setAuthView('login')}
+            >
+              Back to sign in
+            </button>
+          </form>
+        )}
+
+        {authView === 'forgot' && (
+          <form className="form-stack" onSubmit={handleForgotStart}>
+            <h2>Reset Admin Password</h2>
+            <label className="field">
+              <span>Email</span>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+            {authError && <p className="status-banner is-error">{authError}</p>}
+            <button type="submit" className="btn btn-primary" disabled={signingIn}>
+              {signingIn ? 'Sending...' : 'Send reset code'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => setAuthView('login')}
+            >
+              Back to sign in
+            </button>
+          </form>
+        )}
+
+        {authView === 'forgotConfirm' && (
+          <form className="form-stack" onSubmit={handleForgotConfirm}>
+            <h2>Enter Reset Code</h2>
+            <label className="field">
+              <span>Code</span>
+              <input
+                type="text"
+                required
+                value={verifyCode}
+                onChange={(e) => setVerifyCode(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>New Password</span>
+              <input
+                type="password"
+                required
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+            {authInfo && <p className="status-banner is-success">{authInfo}</p>}
+            {authError && <p className="status-banner is-error">{authError}</p>}
+            <button type="submit" className="btn btn-primary" disabled={signingIn}>
+              {signingIn ? 'Updating...' : 'Set new password'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => setAuthView('login')}
+            >
+              Back to sign in
+            </button>
+          </form>
+        )}
       </main>
     )
   }
 
-  if (tab === 'kiosk') {
+  if (profile.role === 'kiosk') {
     return (
       <main className="kiosk-fullscreen">
         <header className="kiosk-header">
           <div className="kiosk-brand">
             <h1 className="kiosk-title">Facy Kiosk</h1>
-            <p className="kiosk-subtitle">
-              Org {profile.orgId} · {profile.role}
-            </p>
+            <p className="kiosk-subtitle">Company ID: {profile.orgId}</p>
           </div>
-          <div className="header-actions">
-            {profile.role === 'admin' && (
-              <button
-                type="button"
-                className="btn btn-small"
-                onClick={() => switchTab('checkin')}
-              >
-                Exit Kiosk
-              </button>
-            )}
-            <button type="button" className="btn btn-small" onClick={handleSignOut}>
-              Sign out
-            </button>
-          </div>
+          <button type="button" className="btn btn-small" onClick={handleSignOut}>
+            Sign out
+          </button>
         </header>
 
         <div className="kiosk-fullscreen-body">
@@ -591,7 +983,7 @@ export default function App() {
         <div className="kiosk-brand">
           <h1 className="kiosk-title">Facy</h1>
           <p className="kiosk-subtitle">
-            {session.email} · Org {profile.orgId} ({profile.role})
+            Company ID: <strong>{profile.orgId}</strong> · {profile.role}
           </p>
         </div>
         <button type="button" className="btn btn-small" onClick={handleSignOut}>
@@ -599,22 +991,15 @@ export default function App() {
         </button>
       </header>
 
-      <nav className="tabs" aria-label="Kiosk screens">
+      <nav className="tabs" aria-label="Dashboard screens">
         {isAdmin && (
           <>
             <button
               type="button"
-              className={`tab ${tab === 'checkin' ? 'is-active' : ''}`}
-              onClick={() => switchTab('checkin')}
+              className={`tab ${tab === 'manual' ? 'is-active' : ''}`}
+              onClick={() => switchTab('manual')}
             >
-              Check In
-            </button>
-            <button
-              type="button"
-              className="tab"
-              onClick={() => switchTab('kiosk')}
-            >
-              Kiosk
+              Manual Check-In
             </button>
             <button
               type="button"
@@ -622,6 +1007,13 @@ export default function App() {
               onClick={() => switchTab('enrol')}
             >
               Enrol
+            </button>
+            <button
+              type="button"
+              className={`tab ${tab === 'accounts' ? 'is-active' : ''}`}
+              onClick={() => switchTab('accounts')}
+            >
+              Team
             </button>
           </>
         )}
@@ -650,25 +1042,47 @@ export default function App() {
         </button>
       </nav>
 
-      {isAdmin && tab === 'checkin' && (
-        <>
-          <CameraView
-            videoRef={video}
-            cameraReady={cameraReady}
-            cameraBlocked={cameraBlocked}
-          />
+      {isAdmin && tab === 'manual' && (
+        <section className="list-section">
+          <div className="list-header">
+            <h2>Manual Check-In</h2>
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={loadingEmployees}
+              onClick={() => fetchEmployees()}
+            >
+              Refresh
+            </button>
+          </div>
           <p className={`status-banner is-${status.tone}`} role="status" aria-live="polite">
             {status.text}
           </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!cameraReady || busy}
-            onClick={handleCheckIn}
-          >
-            {busy ? 'Scanning...' : 'Check In'}
-          </button>
-        </>
+          {employees.length === 0 ? (
+            <p className="empty-text">
+              {loadingEmployees ? 'Loading...' : 'No employees enrolled yet.'}
+            </p>
+          ) : (
+            <ul className="item-list">
+              {employees.map((emp) => (
+                <li key={emp.id} className="item-row">
+                  <div>
+                    <strong>{emp.name}</strong>
+                    <span className="item-meta">Code: {emp.employeeCode}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact"
+                    disabled={busy}
+                    onClick={() => handleManualMark(emp.id)}
+                  >
+                    Mark Present
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {tab === 'enrol' && (
@@ -751,7 +1165,7 @@ export default function App() {
 
           <section className="list-section">
             <div className="list-header">
-              <h2>Enrolled Employees</h2>
+              <h2>Enrolled Employees ({employees.length}/20)</h2>
               <button
                 type="button"
                 className="btn btn-small"
@@ -791,6 +1205,136 @@ export default function App() {
         </>
       )}
 
+      {isAdmin && tab === 'accounts' && (
+        <section className="list-section">
+          <div className="list-header">
+            <h2>Team Accounts ({accounts.length}/5)</h2>
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={loadingAccounts}
+              onClick={() => fetchAccounts()}
+            >
+              Refresh
+            </button>
+          </div>
+          <p className={`status-banner is-${status.tone}`} role="status" aria-live="polite">
+            {status.text}
+          </p>
+
+          <form className="form-stack" onSubmit={handleCreateAccount}>
+            <div className="field-row">
+              <label className="field">
+                <span>Username</span>
+                <input
+                  type="text"
+                  required
+                  placeholder="frontdesk"
+                  value={newAcctUsername}
+                  onChange={(e) => setNewAcctUsername(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Role</span>
+                <select
+                  value={newAcctRole}
+                  onChange={(e) => setNewAcctRole(e.target.value)}
+                >
+                  <option value="kiosk">kiosk</option>
+                  <option value="viewer">viewer</option>
+                </select>
+              </label>
+            </div>
+            <label className="field">
+              <span>Password (min 8 chars, upper, lower, number, symbol)</span>
+              <input
+                type="password"
+                required
+                autoComplete="new-password"
+                value={newAcctPassword}
+                onChange={(e) => setNewAcctPassword(e.target.value)}
+              />
+            </label>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy || accounts.length >= 5}
+            >
+              Create Team Account
+            </button>
+          </form>
+
+          {resetTarget && (
+            <form className="form-stack reset-box" onSubmit={handleResetAccountPassword}>
+              <strong>Reset password for {resetTarget}</strong>
+              <label className="field">
+                <span>New Password</span>
+                <input
+                  type="password"
+                  required
+                  autoComplete="new-password"
+                  value={resetPasswordVal}
+                  onChange={(e) => setResetPasswordVal(e.target.value)}
+                />
+              </label>
+              <div className="actions">
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  Update Password
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setResetTarget('')
+                    setResetPasswordVal('')
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {accounts.length === 0 ? (
+            <p className="empty-text">
+              {loadingAccounts ? 'Loading...' : 'No team accounts yet.'}
+            </p>
+          ) : (
+            <ul className="item-list">
+              {accounts.map((acct) => (
+                <li key={acct.username} className="item-row">
+                  <div>
+                    <strong>{acct.username}</strong>
+                    <span className="item-meta">Role: {acct.role}</span>
+                  </div>
+                  <div className="header-actions">
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      disabled={busy}
+                      onClick={() => {
+                        setResetTarget(acct.username)
+                        setResetPasswordVal('')
+                      }}
+                    >
+                      Reset PW
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={busy}
+                      onClick={() => handleDeleteAccount(acct.username)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {tab === 'today' && (
         <section className="list-section">
           <div className="list-header">
@@ -816,6 +1360,7 @@ export default function App() {
                     <strong>{row.name}</strong>
                     <span className="item-meta">
                       {row.employeeCode ? `Code: ${row.employeeCode}` : row.empId}
+                      {row.method === 'manual' ? ' · manual' : ''}
                     </span>
                   </div>
                   <span className="time-pill">{row.time}</span>
@@ -867,10 +1412,7 @@ export default function App() {
             </div>
             <label className="field">
               <span>Employee (optional)</span>
-              <select
-                value={reportEmpId}
-                onChange={(e) => setReportEmpId(e.target.value)}
-              >
+              <select value={reportEmpId} onChange={(e) => setReportEmpId(e.target.value)}>
                 <option value="">All employees</option>
                 {employees.map((emp) => (
                   <option key={emp.id} value={emp.id}>
@@ -898,6 +1440,7 @@ export default function App() {
                     <strong>{row.name}</strong>
                     <span className="item-meta">
                       {row.date} · {row.employeeCode || row.empId}
+                      {row.method === 'manual' ? ' · manual' : ''}
                     </span>
                   </div>
                   <span className="time-pill">{row.time}</span>

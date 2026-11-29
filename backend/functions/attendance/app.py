@@ -13,10 +13,12 @@ from matching import find_best_match, pack_embedding, unpack_embedding, validate
 
 table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
 IST = timezone(timedelta(hours=5, minutes=30))
+MAX_EMPLOYEES = 20
 
 ROUTE_ROLES = {
     "GET /me": {"admin", "kiosk", "viewer"},
-    "POST /attendance/recognize": {"admin", "kiosk"},
+    "POST /attendance/recognize": {"kiosk"},
+    "POST /attendance/manual": {"admin"},
     "GET /attendance/today": {"admin", "viewer"},
     "GET /attendance/reports": {"admin", "viewer"},
     "GET /employees": {"admin", "viewer"},
@@ -119,6 +121,10 @@ def handle_create_employee(org_id, event):
         return reply(400, {"error": "Exactly 3 embeddings are required"})
     if not all(validate_embedding(e) for e in embeddings):
         return reply(400, {"error": "Each embedding must contain 1024 finite numbers"})
+
+    existing_employees = query_all(f"ORG#{org_id}", Key("SK").begins_with("EMP#"))
+    if len(existing_employees) >= MAX_EMPLOYEES:
+        return reply(400, {"error": f"Maximum {MAX_EMPLOYEES} employees per company"})
 
     emp_id = uuid.uuid4().hex[:12]
     clean_name = name.strip()
@@ -253,6 +259,69 @@ def handle_recognize(org_id, event):
     )
 
 
+def handle_manual_attendance(org_id, sub, event):
+    body = parse_json(event)
+    if body is None:
+        return reply(400, {"error": "Invalid JSON body"})
+
+    emp_id = body.get("employeeId")
+    if not isinstance(emp_id, str) or not emp_id.strip():
+        return reply(400, {"error": "Valid employeeId is required"})
+    clean_emp_id = emp_id.strip()
+
+    emp = table.get_item(Key={"PK": f"ORG#{org_id}", "SK": f"EMP#{clean_emp_id}"}).get("Item")
+    if not emp:
+        return reply(404, {"error": "Employee not found"})
+
+    now = datetime.now(IST)
+    today = now.date().isoformat()
+    time_str = now.strftime("%H:%M:%S")
+
+    try:
+        table.put_item(
+            Item={
+                "PK": f"ORG#{org_id}",
+                "SK": f"ATT#{today}#{clean_emp_id}",
+                "empId": clean_emp_id,
+                "name": emp.get("name", ""),
+                "employeeCode": emp.get("employeeCode", ""),
+                "date": today,
+                "time": time_str,
+                "method": "manual",
+                "markedBy": sub,
+            },
+            ConditionExpression="attribute_not_exists(PK)",
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return reply(
+                200,
+                {
+                    "status": "already_marked",
+                    "message": "already marked",
+                    "empId": clean_emp_id,
+                    "name": emp.get("name", ""),
+                    "employeeCode": emp.get("employeeCode", ""),
+                    "date": today,
+                },
+            )
+        raise
+
+    return reply(
+        200,
+        {
+            "status": "marked",
+            "empId": clean_emp_id,
+            "name": emp.get("name", ""),
+            "employeeCode": emp.get("employeeCode", ""),
+            "date": today,
+            "time": time_str,
+            "method": "manual",
+            "markedBy": sub,
+        },
+    )
+
+
 def handler(event, context):
     member = get_member(event)
     if not member:
@@ -267,6 +336,7 @@ def handler(event, context):
         return reply(403, {"error": "Forbidden for this role"})
 
     org_id = str(member["orgId"])
+    sub = event["requestContext"]["authorizer"]["jwt"]["claims"]["sub"]
 
     if route == "GET /me":
         return handle_me(org_id, role)
@@ -276,6 +346,8 @@ def handler(event, context):
         return handle_reports(org_id, event)
     if route == "POST /attendance/recognize":
         return handle_recognize(org_id, event)
+    if route == "POST /attendance/manual":
+        return handle_manual_attendance(org_id, sub, event)
     if route == "POST /employees":
         return handle_create_employee(org_id, event)
     if route == "GET /employees":
