@@ -268,6 +268,82 @@ class AppRoleAndTenantTests(unittest.TestCase):
         self.assertEqual(len(json.loads(filtered["body"])), 2)
         self.assertFalse(self.fake.scan_called)
 
+    def test_admin_refused_recognize_and_manual_attendance_rules(self):
+        vec = [0.03] * EMBEDDING_DIM
+        # Admin cannot call /attendance/recognize (kiosk only)
+        rec_admin = app.handler(
+            make_event("POST /attendance/recognize", "sub-admin-101", {"embedding": vec}),
+            None,
+        )
+        self.assertEqual(rec_admin["statusCode"], 403)
+
+        # Create employee in org 101
+        emp_res = app.handler(
+            make_event(
+                "POST /employees",
+                "sub-admin-101",
+                {"name": "Bob 101", "employeeCode": "B101", "consent": True, "embeddings": [vec, vec, vec]},
+            ),
+            None,
+        )
+        emp_id = json.loads(emp_res["body"])["id"]
+
+        # Kiosk and viewer cannot call /attendance/manual
+        for sub in ("sub-kiosk-101", "sub-viewer-101"):
+            r = app.handler(
+                make_event("POST /attendance/manual", sub, {"employeeId": emp_id}),
+                None,
+            )
+            self.assertEqual(r["statusCode"], 403)
+
+        # Company 102 admin cannot mark company 101 employee
+        cross = app.handler(
+            make_event("POST /attendance/manual", "sub-admin-102", {"employeeId": emp_id}),
+            None,
+        )
+        self.assertEqual(cross["statusCode"], 404)
+
+        # Company 101 admin marks manual attendance
+        first = app.handler(
+            make_event("POST /attendance/manual", "sub-admin-101", {"employeeId": emp_id}),
+            None,
+        )
+        self.assertEqual(first["statusCode"], 200)
+        first_body = json.loads(first["body"])
+        self.assertEqual(first_body["status"], "marked")
+        self.assertEqual(first_body["method"], "manual")
+        self.assertEqual(first_body["markedBy"], "sub-admin-101")
+
+        # Repeat on same day returns already marked
+        second = app.handler(
+            make_event("POST /attendance/manual", "sub-admin-101", {"employeeId": emp_id}),
+            None,
+        )
+        self.assertEqual(second["statusCode"], 200)
+        self.assertEqual(json.loads(second["body"])["status"], "already_marked")
+
+    def test_max_20_employees_per_company(self):
+        vec = [0.04] * EMBEDDING_DIM
+        for i in range(20):
+            self.fake.put_item(
+                Item={
+                    "PK": "ORG#101",
+                    "SK": f"EMP#e{i:02d}",
+                    "id": f"e{i:02d}",
+                    "name": f"Emp {i}",
+                    "employeeCode": f"C{i:02d}",
+                }
+            )
+        over_limit = app.handler(
+            make_event(
+                "POST /employees",
+                "sub-admin-101",
+                {"name": "Emp 21", "employeeCode": "C21", "consent": True, "embeddings": [vec, vec, vec]},
+            ),
+            None,
+        )
+        self.assertEqual(over_limit["statusCode"], 400)
+
 
 if __name__ == "__main__":
     unittest.main()

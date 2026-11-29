@@ -19,7 +19,26 @@ Resources:
     Properties:
       UsernameAttributes: [email]
       AutoVerifiedAttributes: [email]
-      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: false }
+      LambdaConfig:
+        PreSignUp: !GetAtt PreSignUpFunction.Arn
+
+  PreSignUpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/presignup/
+      Handler: app.handler
+      Runtime: python3.13
+      MemorySize: 128
+      Timeout: 5
+
+  PreSignUpInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PreSignUpFunction
+      Action: lambda:InvokeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
 
   WebClient:
     Type: AWS::Cognito::UserPoolClient
@@ -73,6 +92,9 @@ Resources:
         Recognize:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Method: POST, Path: /attendance/recognize }
+        ManualAttendance:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: POST, Path: /attendance/manual }
         CreateEmployee:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Method: POST, Path: /employees }
@@ -84,6 +106,50 @@ Resources:
           Properties: { ApiId: !Ref Api, Method: DELETE, Path: '/employees/{id}' }
 
   AttendanceLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { RetentionInDays: 7 }
+
+  CompanyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: functions/company/
+      Handler: app.handler
+      Runtime: python3.13
+      MemorySize: 256
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref Table
+          USER_POOL_ID: !Ref UserPool
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminSetUserPassword
+                - cognito-idp:AdminDeleteUser
+                - cognito-idp:AdminGetUser
+              Resource: !GetAtt UserPool.Arn
+      LoggingConfig: { LogGroup: !Ref CompanyLogs }
+      Events:
+        CreateCompany:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: POST, Path: /companies }
+        ListAccounts:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: GET, Path: /accounts }
+        CreateAccount:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: POST, Path: /accounts }
+        ResetAccountPassword:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: POST, Path: '/accounts/{username}/reset-password' }
+        DeleteAccount:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Method: DELETE, Path: '/accounts/{username}' }
+
+  CompanyLogs:
     Type: AWS::Logs::LogGroup
     Properties: { RetentionInDays: 7 }
 
