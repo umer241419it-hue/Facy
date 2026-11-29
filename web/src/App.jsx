@@ -12,6 +12,11 @@ import {
   signOutUser,
   signUpAdmin,
 } from './auth'
+import AppShell from './components/AppShell'
+import CameraView from './components/CameraView'
+import PasswordField from './components/PasswordField'
+import ProfileMenu from './components/ProfileMenu'
+import StatusBanner from './components/StatusBanner'
 import { downloadAttendanceCsv } from './csv'
 import './App.css'
 
@@ -35,22 +40,6 @@ function todayIso() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 }
 
-function CameraView({ videoRef, cameraReady, cameraBlocked }) {
-  return (
-    <div className="preview-frame">
-      <video ref={videoRef} className="preview-video" autoPlay muted playsInline />
-      <div className="face-guide" aria-hidden="true">
-        <div className="face-guide-oval" />
-      </div>
-      {!cameraReady && (
-        <div className="preview-overlay">
-          {cameraBlocked ? 'Camera access is blocked' : 'Loading camera...'}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export default function App() {
   const video = useRef(null)
   const modelsLoaded = useRef(false)
@@ -64,6 +53,7 @@ export default function App() {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
   const [authChecking, setAuthChecking] = useState(true)
+  const [profileOpen, setProfileOpen] = useState(false)
 
   // Auth UI state
   const [loginTab, setLoginTab] = useState('admin') // 'admin' | 'team'
@@ -108,6 +98,27 @@ export default function App() {
   const [reportEmpId, setReportEmpId] = useState('')
   const [reportRows, setReportRows] = useState([])
   const [loadingReports, setLoadingReports] = useState(false)
+
+  function clearAuthFields(keepEmail = false) {
+    if (!keepEmail) setEmail('')
+    setPassword('')
+    setCompanyIdInput('')
+    setTeamUsernameInput('')
+    setVerifyCode('')
+    setAuthError('')
+    setAuthInfo('')
+  }
+
+  function switchLoginTab(nextTab) {
+    setLoginTab(nextTab)
+    clearAuthFields(false)
+  }
+
+  function switchAuthView(nextView, { keepEmail = false, info = '' } = {}) {
+    setAuthView(nextView)
+    clearAuthFields(keepEmail)
+    if (info) setAuthInfo(info)
+  }
 
   const loadRoleAndInitialData = useCallback(async (activeSession) => {
     let me
@@ -414,7 +425,7 @@ export default function App() {
       const cognitoUsername =
         loginTab === 'team' ? buildTeamUsername(companyIdInput, teamUsernameInput) : email
       const nextSession = await signInSrp(cognitoUsername, password)
-      setPassword('')
+      clearAuthFields(false)
       setSession(nextSession)
       await loadRoleAndInitialData(nextSession)
     } catch (err) {
@@ -435,11 +446,15 @@ export default function App() {
     try {
       const res = await signUpAdmin(email, password)
       if (res.userConfirmed) {
-        setAuthInfo('Account confirmed. Sign in to create your company.')
-        setAuthView('login')
+        switchAuthView('login', {
+          keepEmail: true,
+          info: 'Account confirmed. Sign in to create your company.',
+        })
       } else {
-        setAuthInfo('Verification code sent to your email.')
-        setAuthView('confirm')
+        switchAuthView('confirm', {
+          keepEmail: true,
+          info: 'Verification code sent to your email.',
+        })
       }
     } catch (err) {
       setAuthError(err.message)
@@ -455,9 +470,10 @@ export default function App() {
     setSigningIn(true)
     try {
       await confirmAdminSignUp(email, verifyCode)
-      setVerifyCode('')
-      setAuthInfo('Email verified! Sign in below to create your company.')
-      setAuthView('login')
+      switchAuthView('login', {
+        keepEmail: true,
+        info: 'Email verified! Sign in below to create your company.',
+      })
     } catch (err) {
       setAuthError(err.message)
     } finally {
@@ -483,8 +499,10 @@ export default function App() {
     setSigningIn(true)
     try {
       await forgotAdminPassword(email)
-      setAuthInfo('Reset code sent to your email.')
-      setAuthView('forgotConfirm')
+      switchAuthView('forgotConfirm', {
+        keepEmail: true,
+        info: 'Reset code sent to your email.',
+      })
     } catch (err) {
       setAuthError(err.message)
     } finally {
@@ -499,10 +517,10 @@ export default function App() {
     setSigningIn(true)
     try {
       await confirmAdminPassword(email, verifyCode, password)
-      setVerifyCode('')
-      setPassword('')
-      setAuthInfo('Password updated. Sign in below.')
-      setAuthView('login')
+      switchAuthView('login', {
+        keepEmail: true,
+        info: 'Password updated. Sign in below.',
+      })
     } catch (err) {
       setAuthError(err.message)
     } finally {
@@ -512,6 +530,7 @@ export default function App() {
 
   function handleSignOut() {
     signOutUser()
+    setProfileOpen(false)
     setSession(null)
     setProfile(null)
     setEmployees([])
@@ -519,6 +538,9 @@ export default function App() {
     setAttendance([])
     setReportRows([])
     setSamples([])
+    clearAuthFields(false)
+    setAuthView('login')
+    setLoginTab('admin')
   }
 
   async function captureEmbedding() {
@@ -690,766 +712,809 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <main className="kiosk">
-        <p className="status-banner is-info">Checking session...</p>
+      <main className="auth-page">
+        <div className="auth-card">
+          <StatusBanner tone="info" text="Checking session..." />
+        </div>
       </main>
     )
   }
 
   if (!session || !profile) {
     return (
-      <main className="kiosk">
-        <header className="kiosk-header">
-          <div className="kiosk-brand">
-            <h1 className="kiosk-title">Facy</h1>
-            <p className="kiosk-subtitle">Sign in to your company</p>
-          </div>
-        </header>
-
-        {authView === 'login' && (
-          <>
-            <div className="tabs" role="tablist">
-              <button
-                type="button"
-                className={`tab ${loginTab === 'admin' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setLoginTab('admin')
-                  setAuthError('')
-                }}
-              >
-                Company admin
-              </button>
-              <button
-                type="button"
-                className={`tab ${loginTab === 'team' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setLoginTab('team')
-                  setAuthError('')
-                }}
-              >
-                Team account
-              </button>
+      <main className="auth-page">
+        <section className="auth-card" aria-label="Authentication">
+          <header className="auth-brand">
+            <img src="/favicon.svg" alt="" className="auth-logo" />
+            <div>
+              <h1 className="auth-title">Facy</h1>
+              <p className="auth-subtitle">Attendance kiosk &amp; admin</p>
             </div>
+          </header>
 
-            <form className="form-stack" onSubmit={handleSignIn}>
-              {loginTab === 'admin' ? (
-                <label className="field">
-                  <span>Email</span>
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </label>
-              ) : (
-                <div className="field-row">
-                  <label className="field">
-                    <span>Company ID</span>
-                    <input
-                      type="text"
-                      required
-                      value={companyIdInput}
-                      onChange={(e) => setCompanyIdInput(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Username</span>
-                    <input
-                      type="text"
-                      required
-                      autoComplete="username"
-                      value={teamUsernameInput}
-                      onChange={(e) => setTeamUsernameInput(e.target.value)}
-                    />
-                  </label>
-                </div>
-              )}
+          {authView === 'login' && (
+            <>
+              <div className="tabs" role="tablist" aria-label="Sign-in type">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={loginTab === 'admin'}
+                  className={`tab ${loginTab === 'admin' ? 'is-active' : ''}`}
+                  onClick={() => switchLoginTab('admin')}
+                >
+                  Company admin
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={loginTab === 'team'}
+                  className={`tab ${loginTab === 'team' ? 'is-active' : ''}`}
+                  onClick={() => switchLoginTab('team')}
+                >
+                  Team account
+                </button>
+              </div>
 
-              <label className="field">
-                <span>Password</span>
-                <input
-                  type="password"
+              <form className="form-stack" onSubmit={handleSignIn}>
+                {loginTab === 'admin' ? (
+                  <div className="field">
+                    <label htmlFor="login-email">Email</label>
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="login-company-id">Company ID</label>
+                      <input
+                        id="login-company-id"
+                        type="text"
+                        required
+                        value={companyIdInput}
+                        onChange={(e) => setCompanyIdInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="login-username">Username</label>
+                      <input
+                        id="login-username"
+                        type="text"
+                        required
+                        autoComplete="username"
+                        value={teamUsernameInput}
+                        onChange={(e) => setTeamUsernameInput(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <PasswordField
+                  label="Password"
                   required
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
-              </label>
 
-              {authInfo && <p className="status-banner is-success">{authInfo}</p>}
-              {authError && <p className="status-banner is-error">{authError}</p>}
+                <StatusBanner tone="success" text={authInfo} />
+                <StatusBanner tone="error" text={authError} />
 
+                <button type="submit" className="btn btn-primary" disabled={signingIn}>
+                  {signingIn ? 'Signing in...' : 'Sign in'}
+                </button>
+              </form>
+
+              {loginTab === 'admin' && (
+                <div className="auth-links">
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => switchAuthView('register')}
+                  >
+                    Register new company
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => switchAuthView('forgot')}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {authView === 'register' && (
+            <form className="form-stack" onSubmit={handleRegister}>
+              <h2 className="auth-title">Register Company Admin</h2>
+              <div className="field">
+                <label htmlFor="reg-email">Work Email</label>
+                <input
+                  id="reg-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <PasswordField
+                label="Password (min 8 chars, upper, lower, number, symbol)"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <StatusBanner tone="error" text={authError} />
               <button type="submit" className="btn btn-primary" disabled={signingIn}>
-                {signingIn ? 'Signing in...' : 'Sign in'}
+                {signingIn ? 'Registering...' : 'Create admin account'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => switchAuthView('login')}
+              >
+                Back to sign in
               </button>
             </form>
+          )}
 
-            {loginTab === 'admin' && (
-              <div className="auth-links">
-                <button
-                  type="button"
-                  className="btn-link"
-                  onClick={() => {
-                    setAuthError('')
-                    setAuthInfo('')
-                    setAuthView('register')
-                  }}
-                >
-                  Register new company
-                </button>
-                <button
-                  type="button"
-                  className="btn-link"
-                  onClick={() => {
-                    setAuthError('')
-                    setAuthInfo('')
-                    setAuthView('forgot')
-                  }}
-                >
-                  Forgot password?
-                </button>
+          {authView === 'confirm' && (
+            <form className="form-stack" onSubmit={handleConfirmSignUp}>
+              <h2 className="auth-title">Verify Email</h2>
+              <div className="field">
+                <label htmlFor="confirm-code">Verification Code</label>
+                <input
+                  id="confirm-code"
+                  type="text"
+                  required
+                  autoComplete="one-time-code"
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value)}
+                />
               </div>
-            )}
-          </>
-        )}
+              <StatusBanner tone="success" text={authInfo} />
+              <StatusBanner tone="error" text={authError} />
+              <button type="submit" className="btn btn-primary" disabled={signingIn}>
+                {signingIn ? 'Verifying...' : 'Verify email'}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={handleResendCode}>
+                Resend code
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => switchAuthView('login')}
+              >
+                Back to sign in
+              </button>
+            </form>
+          )}
 
-        {authView === 'register' && (
-          <form className="form-stack" onSubmit={handleRegister}>
-            <h2>Register Company Admin</h2>
-            <label className="field">
-              <span>Work Email</span>
-              <input
-                type="email"
+          {authView === 'forgot' && (
+            <form className="form-stack" onSubmit={handleForgotStart}>
+              <h2 className="auth-title">Reset Admin Password</h2>
+              <div className="field">
+                <label htmlFor="forgot-email">Email</label>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <StatusBanner tone="error" text={authError} />
+              <button type="submit" className="btn btn-primary" disabled={signingIn}>
+                {signingIn ? 'Sending...' : 'Send reset code'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => switchAuthView('login')}
+              >
+                Back to sign in
+              </button>
+            </form>
+          )}
+
+          {authView === 'forgotConfirm' && (
+            <form className="form-stack" onSubmit={handleForgotConfirm}>
+              <h2 className="auth-title">Enter Reset Code</h2>
+              <div className="field">
+                <label htmlFor="reset-code">Code</label>
+                <input
+                  id="reset-code"
+                  type="text"
+                  required
+                  autoComplete="one-time-code"
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value)}
+                />
+              </div>
+              <PasswordField
+                label="New Password (min 8 chars, upper, lower, number, symbol)"
                 required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>Password (min 8 chars, upper, lower, number, symbol)</span>
-              <input
-                type="password"
-                required
+                minLength={8}
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-            </label>
-            {authError && <p className="status-banner is-error">{authError}</p>}
-            <button type="submit" className="btn btn-primary" disabled={signingIn}>
-              {signingIn ? 'Registering...' : 'Create admin account'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => setAuthView('login')}
-            >
-              Back to sign in
-            </button>
-          </form>
-        )}
-
-        {authView === 'confirm' && (
-          <form className="form-stack" onSubmit={handleConfirmSignUp}>
-            <h2>Verify Email</h2>
-            <label className="field">
-              <span>Verification Code</span>
-              <input
-                type="text"
-                required
-                value={verifyCode}
-                onChange={(e) => setVerifyCode(e.target.value)}
-              />
-            </label>
-            {authInfo && <p className="status-banner is-success">{authInfo}</p>}
-            {authError && <p className="status-banner is-error">{authError}</p>}
-            <button type="submit" className="btn btn-primary" disabled={signingIn}>
-              {signingIn ? 'Verifying...' : 'Verify email'}
-            </button>
-            <button type="button" className="btn btn-small" onClick={handleResendCode}>
-              Resend code
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => setAuthView('login')}
-            >
-              Back to sign in
-            </button>
-          </form>
-        )}
-
-        {authView === 'forgot' && (
-          <form className="form-stack" onSubmit={handleForgotStart}>
-            <h2>Reset Admin Password</h2>
-            <label className="field">
-              <span>Email</span>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </label>
-            {authError && <p className="status-banner is-error">{authError}</p>}
-            <button type="submit" className="btn btn-primary" disabled={signingIn}>
-              {signingIn ? 'Sending...' : 'Send reset code'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => setAuthView('login')}
-            >
-              Back to sign in
-            </button>
-          </form>
-        )}
-
-        {authView === 'forgotConfirm' && (
-          <form className="form-stack" onSubmit={handleForgotConfirm}>
-            <h2>Enter Reset Code</h2>
-            <label className="field">
-              <span>Code</span>
-              <input
-                type="text"
-                required
-                value={verifyCode}
-                onChange={(e) => setVerifyCode(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>New Password</span>
-              <input
-                type="password"
-                required
-                autoComplete="new-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
-            {authInfo && <p className="status-banner is-success">{authInfo}</p>}
-            {authError && <p className="status-banner is-error">{authError}</p>}
-            <button type="submit" className="btn btn-primary" disabled={signingIn}>
-              {signingIn ? 'Updating...' : 'Set new password'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => setAuthView('login')}
-            >
-              Back to sign in
-            </button>
-          </form>
-        )}
+              <StatusBanner tone="success" text={authInfo} />
+              <StatusBanner tone="error" text={authError} />
+              <button type="submit" className="btn btn-primary" disabled={signingIn}>
+                {signingIn ? 'Updating...' : 'Set new password'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => switchAuthView('login')}
+              >
+                Back to sign in
+              </button>
+            </form>
+          )}
+        </section>
       </main>
     )
   }
 
   if (profile.role === 'kiosk') {
     return (
-      <main className="kiosk-fullscreen">
-        <header className="kiosk-header">
-          <div className="kiosk-brand">
-            <h1 className="kiosk-title">Facy Kiosk</h1>
-            <p className="kiosk-subtitle">Company ID: {profile.orgId}</p>
+      <div className="kiosk-fullscreen">
+        <AppShell
+          profile={profile}
+          navItems={[]}
+          activeTab="kiosk"
+          onSelectTab={() => { }}
+          onOpenProfile={() => setProfileOpen(true)}
+          profileOpen={profileOpen}
+        >
+          <div className="kiosk-fullscreen-body">
+            <CameraView
+              videoRef={video}
+              cameraReady={cameraReady}
+              cameraBlocked={cameraBlocked}
+            />
+            <StatusBanner tone={status.tone} text={status.text} />
           </div>
-          <button type="button" className="btn btn-small" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </header>
-
-        <div className="kiosk-fullscreen-body">
-          <CameraView
-            videoRef={video}
-            cameraReady={cameraReady}
-            cameraBlocked={cameraBlocked}
-          />
-          <p className={`status-banner is-${status.tone}`} role="status" aria-live="polite">
-            {status.text}
-          </p>
-        </div>
-      </main>
+        </AppShell>
+        <ProfileMenu
+          open={profileOpen}
+          onClose={() => setProfileOpen(false)}
+          session={session}
+          profile={profile}
+          onProfileUpdated={setProfile}
+          onSignOut={handleSignOut}
+        />
+      </div>
     )
   }
 
   const isAdmin = profile.role === 'admin'
+  const navItems = isAdmin
+    ? [
+      { id: 'manual', label: 'Manual Check-In' },
+      { id: 'enrol', label: 'Enrol' },
+      { id: 'accounts', label: 'Team' },
+      { id: 'today', label: 'Today' },
+      { id: 'reports', label: 'Reports' },
+    ]
+    : [
+      { id: 'today', label: 'Today' },
+      { id: 'enrol', label: 'Employees' },
+      { id: 'reports', label: 'Reports' },
+    ]
 
   return (
-    <main className="kiosk">
-      <header className="kiosk-header">
-        <div className="kiosk-brand">
-          <h1 className="kiosk-title">Facy</h1>
-          <p className="kiosk-subtitle">
-            Company ID: <strong>{profile.orgId}</strong> · {profile.role}
-          </p>
-        </div>
-        <button type="button" className="btn btn-small" onClick={handleSignOut}>
-          Sign out
-        </button>
-      </header>
-
-      <nav className="tabs" aria-label="Dashboard screens">
-        {isAdmin && (
-          <>
-            <button
-              type="button"
-              className={`tab ${tab === 'manual' ? 'is-active' : ''}`}
-              onClick={() => switchTab('manual')}
-            >
-              Manual Check-In
-            </button>
-            <button
-              type="button"
-              className={`tab ${tab === 'enrol' ? 'is-active' : ''}`}
-              onClick={() => switchTab('enrol')}
-            >
-              Enrol
-            </button>
-            <button
-              type="button"
-              className={`tab ${tab === 'accounts' ? 'is-active' : ''}`}
-              onClick={() => switchTab('accounts')}
-            >
-              Team
-            </button>
-          </>
-        )}
-        {!isAdmin && (
-          <button
-            type="button"
-            className={`tab ${tab === 'enrol' ? 'is-active' : ''}`}
-            onClick={() => switchTab('enrol')}
-          >
-            Employees
-          </button>
-        )}
-        <button
-          type="button"
-          className={`tab ${tab === 'today' ? 'is-active' : ''}`}
-          onClick={() => switchTab('today')}
-        >
-          Today
-        </button>
-        <button
-          type="button"
-          className={`tab ${tab === 'reports' ? 'is-active' : ''}`}
-          onClick={() => switchTab('reports')}
-        >
-          Reports
-        </button>
-      </nav>
-
-      {isAdmin && tab === 'manual' && (
-        <section className="list-section">
-          <div className="list-header">
-            <h2>Manual Check-In</h2>
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={loadingEmployees}
-              onClick={() => fetchEmployees()}
-            >
-              Refresh
-            </button>
-          </div>
-          <p className={`status-banner is-${status.tone}`} role="status" aria-live="polite">
-            {status.text}
-          </p>
-          {employees.length === 0 ? (
-            <p className="empty-text">
-              {loadingEmployees ? 'Loading...' : 'No employees enrolled yet.'}
-            </p>
-          ) : (
-            <ul className="item-list">
-              {employees.map((emp) => (
-                <li key={emp.id} className="item-row">
-                  <div>
-                    <strong>{emp.name}</strong>
-                    <span className="item-meta">Code: {emp.employeeCode}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-compact"
-                    disabled={busy}
-                    onClick={() => handleManualMark(emp.id)}
-                  >
-                    Mark Present
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
-      {tab === 'enrol' && (
-        <>
-          {isAdmin && (
-            <>
-              <CameraView
-                videoRef={video}
-                cameraReady={cameraReady}
-                cameraBlocked={cameraBlocked}
-              />
-              <p className={`status-banner is-${status.tone}`} role="status" aria-live="polite">
-                {status.text}
-              </p>
-              <form className="form-stack" onSubmit={handleEnrolSubmit}>
-                <div className="field-row">
-                  <label className="field">
-                    <span>Name</span>
-                    <input
-                      type="text"
-                      required
-                      value={empName}
-                      onChange={(e) => setEmpName(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Employee Code</span>
-                    <input
-                      type="text"
-                      required
-                      value={empCode}
-                      onChange={(e) => setEmpCode(e.target.value)}
-                    />
-                  </label>
-                </div>
-                <label className="checkbox-field">
-                  <input
-                    type="checkbox"
-                    checked={consent}
-                    onChange={(e) => setConsent(e.target.checked)}
-                  />
-                  <span>Employee consents to face embedding storage (no photos saved)</span>
-                </label>
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={!cameraReady || busy || samples.length >= 3}
-                    onClick={handleCaptureSample}
-                  >
-                    Capture Sample ({samples.length}/3)
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={
-                      busy ||
-                      !empName.trim() ||
-                      !empCode.trim() ||
-                      !consent ||
-                      samples.length !== 3
-                    }
-                  >
-                    Save Employee
-                  </button>
-                </div>
-                {samples.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-small"
-                    disabled={busy}
-                    onClick={() => setSamples([])}
-                  >
-                    Reset samples
-                  </button>
-                )}
-              </form>
-            </>
-          )}
-
-          <section className="list-section">
-            <div className="list-header">
-              <h2>Enrolled Employees ({employees.length}/20)</h2>
-              <button
-                type="button"
-                className="btn btn-small"
-                disabled={loadingEmployees}
-                onClick={() => fetchEmployees()}
-              >
-                Refresh
-              </button>
-            </div>
-            {employees.length === 0 ? (
-              <p className="empty-text">
-                {loadingEmployees ? 'Loading...' : 'No employees enrolled yet.'}
-              </p>
-            ) : (
-              <ul className="item-list">
-                {employees.map((emp) => (
-                  <li key={emp.id} className="item-row">
-                    <div>
-                      <strong>{emp.name}</strong>
-                      <span className="item-meta">Code: {emp.employeeCode}</span>
-                    </div>
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        disabled={busy}
-                        onClick={() => handleDeleteEmployee(emp.id)}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
-      )}
-
-      {isAdmin && tab === 'accounts' && (
-        <section className="list-section">
-          <div className="list-header">
-            <h2>Team Accounts ({accounts.length}/5)</h2>
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={loadingAccounts}
-              onClick={() => fetchAccounts()}
-            >
-              Refresh
-            </button>
-          </div>
-          <p className={`status-banner is-${status.tone}`} role="status" aria-live="polite">
-            {status.text}
-          </p>
-
-          <form className="form-stack" onSubmit={handleCreateAccount}>
-            <div className="field-row">
-              <label className="field">
-                <span>Username</span>
-                <input
-                  type="text"
-                  required
-                  placeholder="frontdesk"
-                  value={newAcctUsername}
-                  onChange={(e) => setNewAcctUsername(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                <span>Role</span>
-                <select
-                  value={newAcctRole}
-                  onChange={(e) => setNewAcctRole(e.target.value)}
-                >
-                  <option value="kiosk">kiosk</option>
-                  <option value="viewer">viewer</option>
-                </select>
-              </label>
-            </div>
-            <label className="field">
-              <span>Password (min 8 chars, upper, lower, number, symbol)</span>
-              <input
-                type="password"
-                required
-                autoComplete="new-password"
-                value={newAcctPassword}
-                onChange={(e) => setNewAcctPassword(e.target.value)}
-              />
-            </label>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={busy || accounts.length >= 5}
-            >
-              Create Team Account
-            </button>
-          </form>
-
-          {resetTarget && (
-            <form className="form-stack reset-box" onSubmit={handleResetAccountPassword}>
-              <strong>Reset password for {resetTarget}</strong>
-              <label className="field">
-                <span>New Password</span>
-                <input
-                  type="password"
-                  required
-                  autoComplete="new-password"
-                  value={resetPasswordVal}
-                  onChange={(e) => setResetPasswordVal(e.target.value)}
-                />
-              </label>
-              <div className="actions">
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  Update Password
-                </button>
+    <>
+      <AppShell
+        profile={profile}
+        navItems={navItems}
+        activeTab={tab}
+        onSelectTab={switchTab}
+        onOpenProfile={() => setProfileOpen(true)}
+        profileOpen={profileOpen}
+      >
+        <div className="page-stack">
+          {isAdmin && tab === 'manual' && (
+            <section className="panel">
+              <div className="panel-header">
+                <h1>Manual Check-In</h1>
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => {
-                    setResetTarget('')
-                    setResetPasswordVal('')
-                  }}
+                  disabled={loadingEmployees}
+                  onClick={() => fetchEmployees()}
                 >
-                  Cancel
+                  {loadingEmployees ? 'Refreshing...' : 'Refresh'}
                 </button>
               </div>
-            </form>
+              <StatusBanner tone={status.tone} text={status.text} />
+              {employees.length === 0 ? (
+                <p className="empty-text">
+                  {loadingEmployees ? 'Loading employees...' : 'No employees enrolled yet.'}
+                </p>
+              ) : (
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col">Code</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {employees.map((emp) => (
+                      <tr key={emp.id}>
+                        <td data-label="Name">
+                          <strong>{emp.name}</strong>
+                        </td>
+                        <td data-label="Code">{emp.employeeCode}</td>
+                        <td data-label="Action">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busy}
+                            onClick={() => handleManualMark(emp.id)}
+                          >
+                            Mark Present
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
           )}
 
-          {accounts.length === 0 ? (
-            <p className="empty-text">
-              {loadingAccounts ? 'Loading...' : 'No team accounts yet.'}
-            </p>
-          ) : (
-            <ul className="item-list">
-              {accounts.map((acct) => (
-                <li key={acct.username} className="item-row">
-                  <div>
-                    <strong>{acct.username}</strong>
-                    <span className="item-meta">Role: {acct.role}</span>
+          {tab === 'enrol' && (
+            <div className={isAdmin ? 'split-grid' : 'page-stack'}>
+              {isAdmin && (
+                <section className="panel">
+                  <div className="panel-header">
+                    <h1>Enrol Employee</h1>
                   </div>
-                  <div className="header-actions">
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      disabled={busy}
-                      onClick={() => {
-                        setResetTarget(acct.username)
-                        setResetPasswordVal('')
-                      }}
-                    >
-                      Reset PW
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      disabled={busy}
-                      onClick={() => handleDeleteAccount(acct.username)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+                  <CameraView
+                    videoRef={video}
+                    cameraReady={cameraReady}
+                    cameraBlocked={cameraBlocked}
+                  />
+                  <StatusBanner tone={status.tone} text={status.text} />
+                  <form className="form-stack" onSubmit={handleEnrolSubmit}>
+                    <div className="field-row">
+                      <div className="field">
+                        <label htmlFor="emp-name">Name</label>
+                        <input
+                          id="emp-name"
+                          type="text"
+                          required
+                          value={empName}
+                          onChange={(e) => setEmpName(e.target.value)}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="emp-code">Employee Code</label>
+                        <input
+                          id="emp-code"
+                          type="text"
+                          required
+                          value={empCode}
+                          onChange={(e) => setEmpCode(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <label className="checkbox-field">
+                      <input
+                        type="checkbox"
+                        checked={consent}
+                        onChange={(e) => setConsent(e.target.checked)}
+                      />
+                      <span>Employee consents to face embedding storage (no photos saved)</span>
+                    </label>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={!cameraReady || busy || samples.length >= 3}
+                        onClick={handleCaptureSample}
+                      >
+                        Capture Sample ({samples.length}/3)
+                      </button>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={
+                          busy ||
+                          !empName.trim() ||
+                          !empCode.trim() ||
+                          !consent ||
+                          samples.length !== 3
+                        }
+                      >
+                        Save Employee
+                      </button>
+                    </div>
+                    {samples.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        onClick={() => setSamples([])}
+                      >
+                        Reset samples
+                      </button>
+                    )}
+                  </form>
+                </section>
+              )}
 
-      {tab === 'today' && (
-        <section className="list-section">
-          <div className="list-header">
-            <h2>Today&apos;s Attendance (IST)</h2>
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={loadingAttendance}
-              onClick={() => fetchAttendance()}
-            >
-              {loadingAttendance ? 'Refreshing...' : 'Refresh'}
-            </button>
-          </div>
-          {attendance.length === 0 ? (
-            <p className="empty-text">
-              {loadingAttendance ? 'Loading...' : 'No attendance marked today.'}
-            </p>
-          ) : (
-            <ul className="item-list">
-              {attendance.map((row) => (
-                <li key={row.SK || row.empId} className="item-row">
-                  <div>
-                    <strong>{row.name}</strong>
-                    <span className="item-meta">
-                      {row.employeeCode ? `Code: ${row.employeeCode}` : row.empId}
-                      {row.method === 'manual' ? ' · manual' : ''}
-                    </span>
-                  </div>
-                  <span className="time-pill">{row.time}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
-      {tab === 'reports' && (
-        <section className="list-section">
-          <div className="list-header">
-            <h2>Attendance Reports (max 31 days)</h2>
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={reportRows.length === 0}
-              onClick={() =>
-                downloadAttendanceCsv(
-                  reportRows,
-                  `facy-attendance-${reportFrom}-to-${reportTo}.csv`,
-                )
-              }
-            >
-              Export CSV
-            </button>
-          </div>
-          <form className="form-stack" onSubmit={fetchReports}>
-            <div className="field-row">
-              <label className="field">
-                <span>From</span>
-                <input
-                  type="date"
-                  required
-                  value={reportFrom}
-                  onChange={(e) => setReportFrom(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                <span>To</span>
-                <input
-                  type="date"
-                  required
-                  value={reportTo}
-                  onChange={(e) => setReportTo(e.target.value)}
-                />
-              </label>
+              <section className="panel">
+                <div className="panel-header">
+                  <h2>Enrolled Employees ({employees.length}/20)</h2>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={loadingEmployees}
+                    onClick={() => fetchEmployees()}
+                  >
+                    {loadingEmployees ? 'Refreshing...' : 'Refresh'}
+                  </button>
+                </div>
+                {employees.length === 0 ? (
+                  <p className="empty-text">
+                    {loadingEmployees ? 'Loading employees...' : 'No employees enrolled yet.'}
+                  </p>
+                ) : (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Code</th>
+                        {isAdmin && <th scope="col">Action</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {employees.map((emp) => (
+                        <tr key={emp.id}>
+                          <td data-label="Name">
+                            <strong>{emp.name}</strong>
+                          </td>
+                          <td data-label="Code">{emp.employeeCode}</td>
+                          {isAdmin && (
+                            <td data-label="Action">
+                              <button
+                                type="button"
+                                className="btn btn-danger"
+                                disabled={busy}
+                                onClick={() => handleDeleteEmployee(emp.id)}
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
             </div>
-            <label className="field">
-              <span>Employee (optional)</span>
-              <select value={reportEmpId} onChange={(e) => setReportEmpId(e.target.value)}>
-                <option value="">All employees</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name} ({emp.employeeCode})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="submit" className="btn btn-primary" disabled={loadingReports}>
-              {loadingReports ? 'Loading...' : 'Load Report'}
-            </button>
-          </form>
-
-          <p className={`status-banner is-${status.tone}`} role="status" aria-live="polite">
-            {status.text}
-          </p>
-
-          {reportRows.length === 0 ? (
-            <p className="empty-text">No records loaded.</p>
-          ) : (
-            <ul className="item-list">
-              {reportRows.map((row) => (
-                <li key={row.SK || `${row.date}-${row.empId}`} className="item-row">
-                  <div>
-                    <strong>{row.name}</strong>
-                    <span className="item-meta">
-                      {row.date} · {row.employeeCode || row.empId}
-                      {row.method === 'manual' ? ' · manual' : ''}
-                    </span>
-                  </div>
-                  <span className="time-pill">{row.time}</span>
-                </li>
-              ))}
-            </ul>
           )}
-        </section>
-      )}
-    </main>
+
+          {isAdmin && tab === 'accounts' && (
+            <div className="split-grid">
+              <section className="panel">
+                <div className="panel-header">
+                  <h1>Create Team Account</h1>
+                </div>
+                <StatusBanner tone={status.tone} text={status.text} />
+                <form className="form-stack" onSubmit={handleCreateAccount}>
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="acct-username">Username</label>
+                      <input
+                        id="acct-username"
+                        type="text"
+                        required
+                        placeholder="frontdesk"
+                        value={newAcctUsername}
+                        onChange={(e) => setNewAcctUsername(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="acct-role">Role</label>
+                      <select
+                        id="acct-role"
+                        value={newAcctRole}
+                        onChange={(e) => setNewAcctRole(e.target.value)}
+                      >
+                        <option value="kiosk">kiosk</option>
+                        <option value="viewer">viewer</option>
+                      </select>
+                    </div>
+                  </div>
+                  <PasswordField
+                    label="Password (min 8 chars, upper, lower, number, symbol)"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={newAcctPassword}
+                    onChange={(e) => setNewAcctPassword(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={busy || accounts.length >= 5}
+                  >
+                    Create Team Account
+                  </button>
+                </form>
+
+                {resetTarget && (
+                  <form className="form-stack reset-box" onSubmit={handleResetAccountPassword}>
+                    <strong>Reset password for {resetTarget}</strong>
+                    <PasswordField
+                      label="New Password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={resetPasswordVal}
+                      onChange={(e) => setResetPasswordVal(e.target.value)}
+                    />
+                    <div className="actions">
+                      <button type="submit" className="btn btn-primary" disabled={busy}>
+                        Update Password
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          setResetTarget('')
+                          setResetPasswordVal('')
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
+
+              <section className="panel">
+                <div className="panel-header">
+                  <h2>Team Accounts ({accounts.length}/5)</h2>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={loadingAccounts}
+                    onClick={() => fetchAccounts()}
+                  >
+                    {loadingAccounts ? 'Refreshing...' : 'Refresh'}
+                  </button>
+                </div>
+                {accounts.length === 0 ? (
+                  <p className="empty-text">
+                    {loadingAccounts ? 'Loading team accounts...' : 'No team accounts yet.'}
+                  </p>
+                ) : (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Username</th>
+                        <th scope="col">Role</th>
+                        <th scope="col">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {accounts.map((acct) => (
+                        <tr key={acct.username}>
+                          <td data-label="Username">
+                            <strong>{acct.username}</strong>
+                          </td>
+                          <td data-label="Role">{acct.role}</td>
+                          <td data-label="Actions">
+                            <div className="row-actions">
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={busy}
+                                onClick={() => {
+                                  setResetTarget(acct.username)
+                                  setResetPasswordVal('')
+                                }}
+                              >
+                                Reset PW
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger"
+                                disabled={busy}
+                                onClick={() => handleDeleteAccount(acct.username)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+            </div>
+          )}
+
+          {tab === 'today' && (
+            <section className="panel">
+              <div className="panel-header">
+                <h1>Today&apos;s Attendance (IST)</h1>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={loadingAttendance}
+                  onClick={() => fetchAttendance()}
+                >
+                  {loadingAttendance ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
+              {attendance.length === 0 ? (
+                <p className="empty-text">
+                  {loadingAttendance ? 'Loading attendance...' : 'No attendance marked today.'}
+                </p>
+              ) : (
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col">Code</th>
+                      <th scope="col">Method</th>
+                      <th scope="col">Marked By</th>
+                      <th scope="col">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {attendance.map((row) => (
+                      <tr key={row.SK || row.empId}>
+                        <td data-label="Name">
+                          <strong>{row.name}</strong>
+                        </td>
+                        <td data-label="Code">{row.employeeCode || row.empId}</td>
+                        <td data-label="Method">{row.method === 'manual' ? 'Manual' : 'Face'}</td>
+                        <td data-label="Marked By">
+                          {row.markedByName || (row.method === 'manual' ? 'Admin' : 'Kiosk')}
+                        </td>
+                        <td data-label="Time">{row.time}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+          )}
+
+          {tab === 'reports' && (
+            <div className="split-grid">
+              <section className="panel">
+                <div className="panel-header">
+                  <h1>Attendance Reports</h1>
+                </div>
+                <form className="form-stack" onSubmit={fetchReports}>
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="rep-from">From (max 31 days)</label>
+                      <input
+                        id="rep-from"
+                        type="date"
+                        required
+                        value={reportFrom}
+                        onChange={(e) => setReportFrom(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="rep-to">To</label>
+                      <input
+                        id="rep-to"
+                        type="date"
+                        required
+                        value={reportTo}
+                        onChange={(e) => setReportTo(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rep-emp">Employee (optional)</label>
+                    <select
+                      id="rep-emp"
+                      value={reportEmpId}
+                      onChange={(e) => setReportEmpId(e.target.value)}
+                    >
+                      <option value="">All employees</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} ({emp.employeeCode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="actions">
+                    <button type="submit" className="btn btn-primary" disabled={loadingReports}>
+                      {loadingReports ? 'Loading...' : 'Load Report'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={reportRows.length === 0}
+                      onClick={() =>
+                        downloadAttendanceCsv(
+                          reportRows,
+                          `facy-attendance-${reportFrom}-to-${reportTo}.csv`,
+                        )
+                      }
+                    >
+                      Export CSV
+                    </button>
+                  </div>
+                </form>
+                <StatusBanner tone={status.tone} text={status.text} />
+              </section>
+
+              <section className="panel">
+                <div className="panel-header">
+                  <h2>Report Results ({reportRows.length})</h2>
+                </div>
+                {reportRows.length === 0 ? (
+                  <p className="empty-text">No records loaded.</p>
+                ) : (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Date</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">Code</th>
+                        <th scope="col">Method</th>
+                        <th scope="col">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reportRows.map((row) => (
+                        <tr key={row.SK || `${row.date}-${row.empId}`}>
+                          <td data-label="Date">{row.date}</td>
+                          <td data-label="Name">
+                            <strong>{row.name}</strong>
+                          </td>
+                          <td data-label="Code">{row.employeeCode || row.empId}</td>
+                          <td data-label="Method">{row.method === 'manual' ? 'Manual' : 'Face'}</td>
+                          <td data-label="Time">{row.time}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+      </AppShell>
+
+      <ProfileMenu
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        session={session}
+        profile={profile}
+        onProfileUpdated={setProfile}
+        onSignOut={handleSignOut}
+      />
+    </>
   )
 }

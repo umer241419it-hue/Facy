@@ -262,6 +262,49 @@ def handle_delete_account(org_id, event):
     return reply(200, {"deleted": username})
 
 
+def handle_patch_me(org_id, sub, event):
+    body = parse_json(event)
+    if body is None:
+        return reply(400, {"error": "Invalid JSON body"})
+
+    has_display = "displayName" in body
+    has_company = "companyName" in body
+    if not has_display and not has_company:
+        return reply(400, {"error": "Provide displayName or companyName"})
+
+    if has_display:
+        val = body.get("displayName")
+        if not isinstance(val, str) or len(val.strip()) > 80:
+            return reply(400, {"error": "displayName must be a string up to 80 characters"})
+        table.update_item(
+            Key={"PK": f"USER#{sub}", "SK": "PROFILE"},
+            UpdateExpression="SET displayName = :d",
+            ExpressionAttributeValues={":d": val.strip()},
+        )
+
+    if has_company:
+        val = body.get("companyName")
+        if not isinstance(val, str) or len(val.strip()) > 100:
+            return reply(400, {"error": "companyName must be a string up to 100 characters"})
+        table.update_item(
+            Key={"PK": f"ORG#{org_id}", "SK": "META"},
+            UpdateExpression="SET companyName = :c",
+            ExpressionAttributeValues={":c": val.strip()},
+        )
+
+    updated_member = get_member(sub) or {}
+    meta = table.get_item(Key={"PK": f"ORG#{org_id}", "SK": "META"}).get("Item") or {}
+    return reply(
+        200,
+        {
+            "orgId": org_id,
+            "role": "admin",
+            "displayName": updated_member.get("displayName", ""),
+            "companyName": meta.get("companyName", ""),
+        },
+    )
+
+
 def handler(event, context):
     sub = get_sub(event)
     route = event.get("routeKey") or ""
@@ -276,6 +319,9 @@ def handler(event, context):
         return reply(403, {"error": "Forbidden for this role"})
 
     org_id = str(member["orgId"])
+
+    if route == "PATCH /me":
+        return handle_patch_me(org_id, sub, event)
 
     if route == "GET /accounts":
         return handle_list_accounts(org_id)

@@ -14,6 +14,14 @@ export function buildTeamUsername(companyId, username) {
   return `${username.trim().toLowerCase()}@${companyId.trim().toLowerCase()}.facy.invalid`
 }
 
+function extractSessionInfo(session, fallbackUsername) {
+  const idPayload = session.getIdToken()?.decodePayload?.() || {}
+  return {
+    token: session.getAccessToken().getJwtToken(),
+    email: idPayload.email || fallbackUsername,
+  }
+}
+
 export function signInSrp(username, password) {
   return new Promise((resolve, reject) => {
     const cleanUsername = username.trim().toLowerCase()
@@ -28,10 +36,7 @@ export function signInSrp(username, password) {
 
     user.authenticateUser(authDetails, {
       onSuccess(session) {
-        resolve({
-          token: session.getAccessToken().getJwtToken(),
-          email: cleanUsername,
-        })
+        resolve(extractSessionInfo(session, cleanUsername))
       },
       onFailure(err) {
         reject(new Error(err?.message || 'Sign-in failed'))
@@ -111,6 +116,29 @@ export function confirmAdminPassword(email, code, newPassword) {
   })
 }
 
+export function changeUserPassword(oldPassword, newPassword) {
+  return new Promise((resolve, reject) => {
+    const user = userPool.getCurrentUser()
+    if (!user) {
+      reject(new Error('No active session'))
+      return
+    }
+    user.getSession((err, session) => {
+      if (err || !session || !session.isValid()) {
+        reject(new Error('Session expired. Please sign in again.'))
+        return
+      }
+      user.changePassword(oldPassword, newPassword, (changeErr) => {
+        if (changeErr) {
+          reject(new Error(changeErr?.message || 'Unable to change password'))
+          return
+        }
+        resolve()
+      })
+    })
+  })
+}
+
 export function getExistingSession() {
   return new Promise((resolve) => {
     const user = userPool.getCurrentUser()
@@ -123,10 +151,7 @@ export function getExistingSession() {
         resolve(null)
         return
       }
-      resolve({
-        token: session.getAccessToken().getJwtToken(),
-        email: user.getUsername(),
-      })
+      resolve(extractSessionInfo(session, user.getUsername()))
     })
   })
 }
